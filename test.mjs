@@ -3,15 +3,20 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { setTimeout as wait } from "node:timers/promises";
 test("Patient journey, stock integrity and staff boundaries", async (t) => {
-  const server = spawn(process.execPath, ["server.mjs"], {
-    env: {
-      ...process.env,
-      DB: ":memory:",
-      PORT: "3901",
-      ADMIN_PASSWORD: "TestAdminPass",
-    },
-    stdio: "inherit",
-  });
+  const launch = () =>
+    spawn(process.execPath, ["server.mjs"], {
+      env: {
+        ...process.env,
+        DB: ":memory:",
+        DATABASE_URL: process.env.AFYA_TEST_URL || "",
+        VERCEL: "",
+        VERCEL_ENV: "",
+        PORT: "3901",
+        ADMIN_PASSWORD: "TestAdminPass-12345",
+      },
+      stdio: "inherit",
+    });
+  let server = launch();
   t.after(() => server.kill());
   let cookie = "";
   async function call(body, status = 200) {
@@ -37,7 +42,7 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
   await call({
     action: "login",
     name: "Grace Mwangi",
-    password: "TestAdminPass",
+    password: "TestAdminPass-12345",
   });
   const save = async (kind, data, id, status) =>
     call({ kind, data, id }, status);
@@ -70,7 +75,38 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
   await save("Pharmacy", {}, rx, 400);
   let rows = await save("Inventory", { qty: "2" }, drug);
   assert.equal(rows.find((x) => x.id === drug).qty, 7);
-  rows = await save("Pharmacy", {}, rx);
+  const replies = await Promise.all(
+    [1, 2].map(() =>
+      fetch("http://localhost:3901/api", {
+        method: "POST",
+        headers: { cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "Pharmacy", id: rx, data: {} }),
+      }),
+    ),
+  );
+  assert.deepEqual(replies.map((r) => r.status).sort(), [200, 400]);
+  rows = (await replies.find((r) => r.ok).json()).rows;
+  assert.equal(rows.filter((r) => r.kind === "Billing").length, 1);
+  if (process.env.AFYA_TEST_URL) {
+    await new Promise((resolve) => {
+      server.once("exit", resolve);
+      server.kill();
+    });
+    server = launch();
+    for (let i = 0; i < 60; i++) {
+      try {
+        rows = (
+          await (
+            await fetch("http://localhost:3901/api", { headers: { cookie } })
+          ).json()
+        ).rows;
+        break;
+      } catch {
+        await wait(100);
+      }
+    }
+    assert.equal(rows.find((r) => r.id === rx).status, "Dispensed");
+  }
   assert.equal(rows.find((x) => x.id === drug).qty, 1);
   await save("Pharmacy", {}, rx, 400);
   let invoice = rows.find((x) => x.kind === "Billing");

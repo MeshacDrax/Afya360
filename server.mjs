@@ -1,166 +1,148 @@
 import express from "express";
-import { DatabaseSync } from "node:sqlite";
+import { cloud, transact } from "./storage.mjs";
 import { randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
-const db = new DatabaseSync(process.env.VERCEL ? ":memory:" : process.env.DB || "afya.db");
-db.exec(
-  "CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY,kind TEXT,data TEXT)",
-);
-const all = () =>
-  db
-    .prepare("SELECT * FROM records ORDER BY id DESC")
-    .all()
-    .map((r) => ({ ...JSON.parse(r.data), kind: r.kind, id: r.id }));
 const day = (offset = 0) =>
   new Date(Date.now() + 10800000 + offset * 86400000)
     .toISOString()
     .slice(0, 10);
-const add = (kind, d) =>
-  Number(
-    db
-      .prepare("INSERT INTO records(kind,data) VALUES(?,?)")
-      .run(kind, JSON.stringify({ date: day(), ...d })).lastInsertRowid,
-  );
-const update = (r, d) =>
-  db
-    .prepare("UPDATE records SET data=? WHERE id=?")
-    .run(JSON.stringify({ ...r, ...d }), r.id);
-const hash = (p, s) => scryptSync(p, s, 32).toString("hex");
-const staff = (name, role, password) => {
-  let salt = randomUUID();
-  add("Staff", { name, role, salt, hash: hash(password, salt) });
-};
-const demo = !process.env.ADMIN_PASSWORD;
-if (!all().length) {
-  staff(
-    "Grace Mwangi",
-    "Administrator",
-    process.env.ADMIN_PASSWORD || "AfyaDemo360!",
-  );
-  add("Facility", { name: "Afya Medical Centre" });
-  if (demo) {
-    let ids =
-      "Faith Wanjiku,David Otieno,Amina Hassan,James Kamau,Lucy Njeri,Brian Kiptoo,Mary Achieng,Peter Maina"
-        .split(",")
-        .map((name, i) =>
+const demo = !cloud && !process.env.ADMIN_PASSWORD;
+function handle(req, store, token) {
+  const { all, update } = store;
+  const add = (kind, d) => store.add(kind, { date: day(), ...d });
+  const hash = (p, s) => scryptSync(p, s, 32).toString("hex");
+  const staff = (name, role, password) => {
+    let salt = randomUUID();
+    add("Staff", { name, role, salt, hash: hash(password, salt) });
+  };
+
+  if (!all().length) {
+    if (
+      cloud &&
+      (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 16)
+    )
+      throw Error("Bootstrap secret required");
+    staff(
+      "Grace Mwangi",
+      "Administrator",
+      process.env.ADMIN_PASSWORD || "AfyaDemo360!",
+    );
+    add("Facility", { name: "Afya Medical Centre" });
+    if (demo) {
+      let ids =
+        "Faith Wanjiku,David Otieno,Amina Hassan,James Kamau,Lucy Njeri,Brian Kiptoo,Mary Achieng,Peter Maina"
+          .split(",")
+          .map((name, i) =>
+            add("Patients", {
+              name,
+              phone: "070000000" + i,
+              birth: "199" + i + "-01-15",
+              sex: i % 2 ? "Male" : "Female",
+              allergies: "Unknown",
+            }),
+          );
+      for (let i = 0; i < 120; i++)
+        ids.push(
           add("Patients", {
-            name,
-            phone: "070000000" + i,
-            birth: "199" + i + "-01-15",
-            sex: i % 2 ? "Male" : "Female",
-            allergies: "Unknown",
+            name:
+              ["Janet", "Victor", "Sarah", "Paul", "Esther"][i % 5] +
+              " " +
+              ["Mutua", "Kariuki", "Ali", "Ouma", "Kibet", "Wambui", "Mugo"][
+                i % 7
+              ] +
+              " " +
+              (i + 1),
+            date: day(-60 + (i % 28)),
           }),
         );
-    for (let i = 0; i < 120; i++)
-      ids.push(
-        add("Patients", {
-          name:
-            ["Janet", "Victor", "Sarah", "Paul", "Esther"][i % 5] +
-            " " +
-            ["Mutua", "Kariuki", "Ali", "Ouma", "Kibet", "Wambui", "Mugo"][
-              i % 7
-            ] +
-            " " +
-            (i + 1),
-          date: day(-60 + (i % 28)),
-        }),
-      );
-    for (let i = 0; i < 30; i++)
-      for (
-        let j = 0;
-        j < [12, 18, 16, 24, 21, 31, 26, 22, 29, 20][i % 10];
-        j++
-      ) {
-        let patient = ids[i === 29 ? j : (i * 5 + j) % 128],
-          date = day(i - 29);
-        add("Appointments", {
-          patient,
-          date,
-          time:
-            String(8 + Math.floor(j / 3)).padStart(2, "0") +
-            ":" +
-            ["00", "20", "40"][j % 3],
-          doctor: ["Dr. J. Kimani", "Dr. S. Patel", "Dr. L. Njoroge"][j % 3],
-          service: [
-            "General consultation",
-            "Pediatrics",
-            "Follow-up",
-            "Cardiology",
-          ][j % 4],
-          status:
-            i < 29 || j > 7
-              ? "Completed"
-              : ["Waiting", "In consultation", "Scheduled"][j % 3],
+      for (let i = 0; i < 30; i++)
+        for (
+          let j = 0;
+          j < [12, 18, 16, 24, 21, 31, 26, 22, 29, 20][i % 10];
+          j++
+        ) {
+          let patient = ids[i === 29 ? j : (i * 5 + j) % 128],
+            date = day(i - 29);
+          add("Appointments", {
+            patient,
+            date,
+            time:
+              String(8 + Math.floor(j / 3)).padStart(2, "0") +
+              ":" +
+              ["00", "20", "40"][j % 3],
+            doctor: ["Dr. J. Kimani", "Dr. S. Patel", "Dr. L. Njoroge"][j % 3],
+            service: [
+              "General consultation",
+              "Pediatrics",
+              "Follow-up",
+              "Cardiology",
+            ][j % 4],
+            status:
+              i < 29 || j > 7
+                ? "Completed"
+                : ["Waiting", "In consultation", "Scheduled"][j % 3],
+          });
+          add("Billing", {
+            patient,
+            date,
+            service: "Consultation",
+            amount: 1000 + j * 150,
+            status: j === 2 ? "Unpaid" : "Paid",
+            method: j === 2 ? "" : "Cash",
+            paid: j === 2 ? "" : date,
+          });
+        }
+      [
+        "Paracetamol 500 mg",
+        "Amoxicillin 250 mg",
+        "Ibuprofen 400 mg",
+        "Metformin 500 mg",
+        "Cetirizine 10 mg",
+        "Omeprazole 20 mg",
+      ].forEach((name, i) => {
+        let drug = add("Inventory", {
+          name,
+          batch: "BT-240" + i,
+          expiry: day(i === 3 ? 18 : 320),
+          qty: [12, 8, 16, 98, 150, 85][i],
+          minimum: 20,
+          price: 25,
         });
-        add("Billing", {
-          patient,
-          date,
-          service: "Consultation",
-          amount: 1000 + j * 150,
-          status: j === 2 ? "Unpaid" : "Paid",
-          method: j === 2 ? "" : "Cash",
-          paid: j === 2 ? "" : date,
+        add("Pharmacy", {
+          patient: ids[i],
+          drug,
+          qty: 2,
+          instructions: "Demo only",
+          status: "Pending",
         });
-      }
-    [
-      "Paracetamol 500 mg",
-      "Amoxicillin 250 mg",
-      "Ibuprofen 400 mg",
-      "Metformin 500 mg",
-      "Cetirizine 10 mg",
-      "Omeprazole 20 mg",
-    ].forEach((name, i) => {
-      let drug = add("Inventory", {
-        name,
-        batch: "BT-240" + i,
-        expiry: day(i === 3 ? 18 : 320),
-        qty: [12, 8, 16, 98, 150, 85][i],
-        minimum: 20,
-        price: 25,
       });
-      add("Pharmacy", {
-        patient: ids[i],
-        drug,
-        qty: 2,
-        instructions: "Demo only",
-        status: "Pending",
-      });
-    });
+    }
   }
-}
-const roles = {
-  Doctor: [
-    "Patients",
-    "Appointments",
-    "Triage",
-    "Consultations",
-    "Laboratory",
-    "Pharmacy",
-    "Inventory",
-    "Admissions",
-  ],
-  Nurse: ["Patients", "Appointments", "Triage", "Admissions"],
-  Receptionist: ["Patients", "Appointments"],
-  Pharmacist: ["Patients", "Pharmacy", "Inventory"],
-  Cashier: ["Patients", "Billing"],
-  Technician: ["Patients", "Laboratory"],
-};
-const app = express(),
-  sessions = new Map();
-app.use(express.static("public"), express.json({ limit: "20kb" }));
-app.use("/api", (req, res) => {
-  res.set("Cache-Control", "no-store");
+  const roles = {
+    Doctor: [
+      "Patients",
+      "Appointments",
+      "Triage",
+      "Consultations",
+      "Laboratory",
+      "Pharmacy",
+      "Inventory",
+      "Admissions",
+    ],
+    Nurse: ["Patients", "Appointments", "Triage", "Admissions"],
+    Receptionist: ["Patients", "Appointments"],
+    Pharmacist: ["Patients", "Pharmacy", "Inventory"],
+    Cashier: ["Patients", "Billing"],
+    Technician: ["Patients", "Laboratory"],
+  };
   let rows = all(),
     b = req.body || {},
-    token = req.headers.cookie?.match(/(?:^|; )sid=([^;]+)/)?.[1],
-    session = sessions.get(token),
-    user = rows.find((r) => r.id === session?.id && session.until > Date.now());
-  const fail = (message, status = 400) =>
-    res.status(status).json({ error: message });
+    user = rows.find((r) => r.id === store.session?.id);
+  const fail = (message) => ({ error: message });
   if (req.method === "POST") {
     if (!req.is("application/json")) return fail("JSON required");
     if (b.action === "logout") {
-      sessions.delete(token);
-      return res.json({ demo });
+      store.logout = true;
+      return { demo };
     }
     if (b.action === "login") {
       user = rows.find((r) => r.kind === "Staff" && r.name === b.name);
@@ -174,12 +156,14 @@ app.use("/api", (req, res) => {
       )
         return fail("Invalid credentials");
       token = randomUUID();
-      sessions.set(token, { id: user.id, until: Date.now() + 28800000 });
-      res.cookie("sid", token, { httpOnly: true, sameSite: "strict" });
+      store.login = { token, id: user.id };
     }
   }
-  if (!user) return res.json({ demo });
-  if(process.env.VERCEL && ["Staff","Facility"].includes(b.kind)) return fail("Account and facility changes are disabled on the public demo.");
+  if (!user) return { demo };
+  if (demo && process.env.VERCEL && ["Staff", "Facility"].includes(b.kind))
+    return fail(
+      "Account and facility changes are disabled on the public demo.",
+    );
   const admin = user.role === "Administrator",
     allowed = (k) => admin || roles[user.role].includes(k) || k === "Facility";
   if (req.method === "POST" && b.action !== "login") {
@@ -191,7 +175,7 @@ app.use("/api", (req, res) => {
         throw Error("Check required fields, permissions and record status");
     };
     const pos = (n) => Number.isSafeInteger(+n) && +n > 0 && +n < 1e8;
-    db.exec("BEGIN IMMEDIATE");
+
     try {
       check(allowed(kind) && (!id || r?.kind === kind));
       for (let key in d)
@@ -359,14 +343,13 @@ app.use("/api", (req, res) => {
         service: kind + " #" + (id || all()[0].id),
         time: new Date().toISOString(),
       });
-      db.exec("COMMIT");
+
       rows = all();
     } catch (e) {
-      db.exec("ROLLBACK");
       return fail(e.message || "Invalid operation");
     }
   }
-  res.json({
+  return {
     demo,
     user: { name: user.name, role: user.role },
     today: day(),
@@ -387,7 +370,39 @@ app.use("/api", (req, res) => {
             }
           : r,
       ),
-  });
+  };
+}
+const app = express();
+app.use(express.static("public"), express.json({ limit: "20kb" }));
+app.use("/api", async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (!["GET", "POST"].includes(req.method)) return res.sendStatus(405);
+  if (process.env.VERCEL_ENV === "production" && !cloud)
+    return res.status(503).json({ error: "Database configuration required" });
+  const token = req.headers.cookie?.match(/(?:^|; )sid=([^;]+)/)?.[1];
+  const options = {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: !!process.env.VERCEL,
+    path: "/",
+  };
+  if (!token && req.method === "GET" && cloud) return res.json({ demo: false });
+  try {
+    let login, logout;
+    const result = await transact(token, true, (store) => {
+      const response = handle(req, store, token);
+      login = store.login;
+      logout = store.logout;
+      return response;
+    });
+    if (login) res.cookie("sid", login.token, options);
+    if (logout) res.clearCookie("sid", options);
+    res.status(result.error ? 400 : 200).json(result);
+  } catch {
+    res
+      .status(503)
+      .json({ error: "Database unavailable. Check configuration or retry." });
+  }
 });
 export default app;
 if (!process.env.VERCEL) app.listen(process.env.PORT || 3000, "0.0.0.0");

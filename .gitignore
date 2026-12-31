@@ -2,3 +2,7 @@ node_modules/
 public/
 *.db*
 .env
+
+.env.*
+!.env.example
+.vercel/

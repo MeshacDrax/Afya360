@@ -25,6 +25,12 @@ Create with `{"kind":"Billing","data":{"patient":"3","service":"Consultation","a
 
 Express and SQLite store JSON records in a single table initialized on startup. This design loads the dataset per request and is intended for a small single-process demo. No MySQL migrations, enterprise deployment, patient portal, external integrations, drug interaction engine, configurable permissions, module switches, procurement, specialty departments or full finance and HR suite. Reports and audit coverage are partial. Before any real use require clinical validation, security and privacy review, robust schema constraints, authorization review, session hardening, rate limiting, encryption, backups, comprehensive audit and Kenyan regulatory assessment.
 
-## Vercel evaluation deployment
+## Vercel and Neon
 
-Vercel builds public assets with npm run build and routes /api to api/index.mjs on Node 24. Leave ADMIN_PASSWORD and DB unset. This public sandbox uses fictional fixtures and in-memory SQLite per function instance. Visitors sharing an instance see each other's changes. Records and logins can reset on instance changes. Staff and facility changes are disabled on Vercel. Never enter real data. A private production deployment needs external durable storage and authentication hardening.
+Connect the dedicated Neon project to Vercel production with its pooled DATABASE_URL (TLS required). Set ADMIN_PASSWORD as a sensitive production variable with a unique random value at least 16 characters long before first sign-in. Only the initial administrator (Grace Mwangi) and facility are initialized. Changing the variable later does not reset an existing password. Never reuse public demo credentials. Preview builds should have neither secret. Production refuses requests without DATABASE_URL.
+
+PostgreSQL persists records and hashed session identifiers. Writes and current reads use a table lock per transaction to serialize inventory and billing changes across function instances. This intentionally limits throughput. No temporary demo records are imported. Clinical use still requires privacy, security, backup and regulatory review.
+
+For integration testing only, point AFYA_TEST_URL at a fresh disposable PostgreSQL database and run npm test. This writes fixtures and tests session and record survival after a process restart. Without AFYA_TEST_URL the suite uses in-memory SQLite.
+
+Link MeshacDrax/Afya360 in the existing Vercel project's Git settings with main as production branch. Verify a deployment's source SHA after pushing.
