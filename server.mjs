@@ -1,17 +1,7 @@
 import express from "express";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
-import { buildSync } from "esbuild";
-import { copyFileSync } from "node:fs";
-buildSync({
-  entryPoints: ["app.tsx"],
-  bundle: true,
-  outfile: "public/app.js",
-  minify: true,
-  loader: { ".woff2": "file" },
-});
-copyFileSync("index.html", "public/index.html");
-const db = new DatabaseSync(process.env.DB || "afya.db");
+const db = new DatabaseSync(process.env.VERCEL ? ":memory:" : process.env.DB || "afya.db");
 db.exec(
   "CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY,kind TEXT,data TEXT)",
 );
@@ -189,6 +179,7 @@ app.use("/api", (req, res) => {
     }
   }
   if (!user) return res.json({ demo });
+  if(process.env.VERCEL && ["Staff","Facility"].includes(b.kind)) return fail("Account and facility changes are disabled on the public demo.");
   const admin = user.role === "Administrator",
     allowed = (k) => admin || roles[user.role].includes(k) || k === "Facility";
   if (req.method === "POST" && b.action !== "login") {
@@ -398,4 +389,5 @@ app.use("/api", (req, res) => {
       ),
   });
 });
-app.listen(process.env.PORT || 3000, "0.0.0.0");
+export default app;
+if (!process.env.VERCEL) app.listen(process.env.PORT || 3000, "0.0.0.0");

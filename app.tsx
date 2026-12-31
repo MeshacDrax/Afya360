@@ -111,6 +111,7 @@ async function api(body) {
     ),
     v = await r.json();
   if (v.error) throw Error(v.error);
+  if (body?.kind && !v.user) throw Error("Session expired. Reload and select Explore demo.");
   data = v;
   root.render(<App />);
 }
@@ -479,6 +480,7 @@ function App() {
         </footer>
       </aside>
       <main>
+        {HOSTED && <div style={{textAlign:"center",padding:10,background:"#fff4df",color:"#844800"}}>Public demo · Use fictional data only. Changes are shared and may reset at any time.</div>}
         <nav>
           <button className="mobile" onClick={() => toggle(!menu)}>
             <Menu />

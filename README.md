@@ -24,3 +24,7 @@ Create with `{"kind":"Billing","data":{"patient":"3","service":"Consultation","a
 ## Boundaries
 
 Express and SQLite store JSON records in a single table initialized on startup. This design loads the dataset per request and is intended for a small single-process demo. No MySQL migrations, enterprise deployment, patient portal, external integrations, drug interaction engine, configurable permissions, module switches, procurement, specialty departments or full finance and HR suite. Reports and audit coverage are partial. Before any real use require clinical validation, security and privacy review, robust schema constraints, authorization review, session hardening, rate limiting, encryption, backups, comprehensive audit and Kenyan regulatory assessment.
+
+## Vercel evaluation deployment
+
+Vercel builds public assets with npm run build and routes /api to api/index.mjs on Node 24. Leave ADMIN_PASSWORD and DB unset. This public sandbox uses fictional fixtures and in-memory SQLite per function instance. Visitors sharing an instance see each other's changes. Records and logins can reset on instance changes. Staff and facility changes are disabled on Vercel. Never enter real data. A private production deployment needs external durable storage and authentication hardening.
