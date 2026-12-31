@@ -1,12 +1,12 @@
 # Afya360
 
-A local evaluation MVP for fictional data only. Requires Node.js 24 and npm. Run `npm ci`, then `npm start`. Open http://localhost:3000. Run `npm test` separately for the isolated integration test.
+An evaluation MVP for fictional data only. Requires Node.js 24 and npm. Run `npm ci`, then `npm start`. Open http://localhost:3000. Run `npm test` separately for the isolated integration test.
 
 ## Demo and staff access
 
-Without ADMIN_PASSWORD the first visit signs into a seeded administrator demo. Anyone who can reach that demo can access all records. Keep it private. Select the avatar to sign out. Use Explore demo or Grace Mwangi and AfyaDemo360! to return. Data persists in afya.db and sample dates reflect the initial startup day in Nairobi.
+Locally, without DATABASE_URL or ADMIN_PASSWORD the first visit signs into a seeded administrator demo. Anyone who can reach that demo can access all records. Keep it private. Select the avatar to sign out. Use Explore demo or Grace Mwangi and AfyaDemo360! to return. Data persists in afya.db and sample dates reflect the initial startup day in Nairobi.
 
-For an empty evaluation database copy .env.example to .env, choose a new DB filename and replace the password before running `node --env-file=.env server.mjs`. Sign in as Grace Mwangi. The password initializes only a new database. Never switch modes against the same database. Sessions expire after eight hours or server restart.
+For an empty evaluation database copy .env.example to .env, choose a new DB filename and replace the password before running `npm run build && node --env-file=.env server.mjs`. Sign in as Grace Mwangi. The password initializes only a new database. Never switch modes against the same database. Sessions persist through server restarts and expire after eight hours or logout.
 
 ## Walkthrough
 
@@ -23,7 +23,7 @@ Create with `{"kind":"Billing","data":{"patient":"3","service":"Consultation","a
 
 ## Boundaries
 
-Express and SQLite store JSON records in a single table initialized on startup. This design loads the dataset per request and is intended for a small single-process demo. No MySQL migrations, enterprise deployment, patient portal, external integrations, drug interaction engine, configurable permissions, module switches, procurement, specialty departments or full finance and HR suite. Reports and audit coverage are partial. Before any real use require clinical validation, security and privacy review, robust schema constraints, authorization review, session hardening, rate limiting, encryption, backups, comprehensive audit and Kenyan regulatory assessment.
+Express and the selected database store JSON records in a single table initialized on startup. This design loads the dataset per request and is intended for a small single-process demo. No MySQL migrations, enterprise deployment, patient portal, external integrations, drug interaction engine, configurable permissions, module switches, procurement, specialty departments or full finance and HR suite. Reports and audit coverage are partial. Before any real use require clinical validation, security and privacy review, robust schema constraints, authorization review, session hardening, rate limiting, encryption, backups, comprehensive audit and Kenyan regulatory assessment.
 
 ## Vercel and Neon
 
@@ -33,4 +33,4 @@ PostgreSQL persists records and hashed session identifiers. Writes and current r
 
 For integration testing only, point AFYA_TEST_URL at a fresh disposable PostgreSQL database and run npm test. This writes fixtures and tests session and record survival after a process restart. Without AFYA_TEST_URL the suite uses in-memory SQLite.
 
-Link MeshacDrax/Afya360 in the existing Vercel project's Git settings with main as production branch. Verify a deployment's source SHA after pushing.
+Pushes to main on MeshacDrax/Afya360 trigger a Vercel production build. Check the Vercel status on the GitHub commit and compare the deployed SHA to main. Verify GET /api returns {"demo":false} before signing in. Keep production credentials out of Git and preview environments.
