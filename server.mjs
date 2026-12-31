@@ -134,7 +134,10 @@ function handle(req, store, token) {
   const roles = defaults;
   let rows = all(),
     b = req.body || {},
-    user = rows.find((r) => r.id === store.session?.id);
+    user = rows.find(
+      (r) =>
+        r.kind === "Staff" && r.active !== false && r.id === store.session?.id,
+    );
   const fail = (message) => ({ error: message });
   if (req.method === "POST") {
     if (!req.is("application/json")) return fail("JSON required");
@@ -146,6 +149,7 @@ function handle(req, store, token) {
       user = rows.find((r) => r.kind === "Staff" && r.name === b.name);
       if (
         !user ||
+        user.active === false ||
         typeof b.password !== "string" ||
         !timingSafeEqual(
           Buffer.from(hash(b.password, user.salt)),
@@ -158,6 +162,14 @@ function handle(req, store, token) {
     }
   }
   if (!user) return { demo };
+  if (
+    user.mustChange &&
+    (req.method !== "POST" || b.action === "login" || b.kind !== "Password")
+  ) {
+    if (req.method === "POST" && b.action !== "login")
+      return fail("Change your temporary password first.");
+    return { demo, user: { name: user.name, mustChange: true } };
+  }
   if (
     demo &&
     process.env.VERCEL &&
@@ -183,7 +195,7 @@ function handle(req, store, token) {
       check(typeof kind === "string" && (!id || r?.kind === kind));
       const linking =
         clinicalKinds.includes(kind) && id && Object.hasOwn(d, "appointment");
-      if (kind !== "Profile" && !admin) {
+      if (kind !== "Profile" && kind !== "Password" && !admin) {
         check(
           Object.hasOwn(modules, kind) &&
             grants.includes(kind) &&
@@ -236,6 +248,35 @@ function handle(req, store, token) {
         check(Object.values(d).every((v) => v.length <= 150));
         update(user, { ...d, name });
         id = user.id;
+      } else if (kind === "Staff" && b.operation) {
+        check(admin && r && id !== user.id && r.role !== "Administrator");
+        if (b.operation === "Reset password") {
+          if (
+            !d.replacement ||
+            d.replacement.trim().length < 8 ||
+            d.replacement.length > 128
+          )
+            throw Error("Use 8–128 characters.");
+          if (d.confirmation !== d.replacement)
+            throw Error("Passwords do not match.");
+          if (hash(d.replacement, r.salt) === r.hash)
+            throw Error("Choose a different temporary password.");
+          const salt = randomUUID();
+          update(r, {
+            salt,
+            hash: hash(d.replacement, salt),
+            mustChange: true,
+          });
+        } else {
+          check(
+            ["Deactivate account", "Reactivate account"].includes(b.operation),
+          );
+          const active = b.operation === "Reactivate account";
+          if (active === (r.active !== false))
+            throw Error("Account status changed. Reload and try again.");
+          update(r, { active });
+        }
+        store.revoke = id;
       } else if (kind === "Staff") {
         check(admin && Object.hasOwn(defaults, d.role));
         const keys =
@@ -266,7 +307,7 @@ function handle(req, store, token) {
           id = staff(name, d.role, d.password, keys);
         }
       } else if (kind === "Password") {
-        check(admin && !demo && !id);
+        check(!id && !(admin && demo));
         if (
           !d.current ||
           !timingSafeEqual(
@@ -285,7 +326,11 @@ function handle(req, store, token) {
         if (d.replacement !== d.confirmation)
           throw Error("New passwords do not match.");
         const salt = randomUUID();
-        update(user, { salt, hash: hash(d.replacement, salt) });
+        update(user, {
+          salt,
+          hash: hash(d.replacement, salt),
+          mustChange: false,
+        });
         store.revoke = user.id;
         store.login = { id: user.id, token: randomUUID() };
         id = user.id;
@@ -424,21 +469,24 @@ function handle(req, store, token) {
       add("Audit", {
         name: user.name,
         service:
-          kind === "Staff"
-            ? "Staff #" +
-              id +
-              " · " +
-              d.role +
-              " · " +
-              permissions(all().find((x) => x.id === id)).join(", ")
-            : kind === "Password"
-              ? "Changed own password"
-              : kind +
-                " #" +
-                (id || all()[0].id) +
-                (clinicalKinds.includes(kind) && Object.hasOwn(d, "appointment")
-                  ? " · Appointment " + (d.appointment || "unlinked")
-                  : ""),
+          kind === "Staff" && b.operation
+            ? b.operation + " · Staff #" + id
+            : kind === "Staff"
+              ? "Staff #" +
+                id +
+                " · " +
+                d.role +
+                " · " +
+                permissions(all().find((x) => x.id === id)).join(", ")
+              : kind === "Password"
+                ? "Changed own password"
+                : kind +
+                  " #" +
+                  (id || all()[0].id) +
+                  (clinicalKinds.includes(kind) &&
+                  Object.hasOwn(d, "appointment")
+                    ? " · Appointment " + (d.appointment || "unlinked")
+                    : ""),
         time: new Date().toISOString(),
       });
 
@@ -465,15 +513,21 @@ function handle(req, store, token) {
     rows: rows
       .filter((r) => allowed(r.kind))
       .map(({ hash, salt, ...r }) =>
-        !admin && r.kind === "Patients" && !grants.includes("Patients.update")
-          ? {
-              id: r.id,
-              kind: r.kind,
-              name: r.name,
-              date: r.date,
-              allergies: grants.includes("Pharmacy") ? r.allergies : undefined,
-            }
-          : r,
+        r.kind === "Staff"
+          ? { ...r, status: r.active === false ? "Inactive" : "Active" }
+          : !admin &&
+              r.kind === "Patients" &&
+              !grants.includes("Patients.update")
+            ? {
+                id: r.id,
+                kind: r.kind,
+                name: r.name,
+                date: r.date,
+                allergies: grants.includes("Pharmacy")
+                  ? r.allergies
+                  : undefined,
+              }
+            : r,
       ),
   };
 }

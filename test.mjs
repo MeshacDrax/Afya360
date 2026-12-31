@@ -266,12 +266,7 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
   assert(
     !rows.some((x) => x.kind === "Consultations" || x.kind === "Inventory"),
   );
-  await save(
-    "Password",
-    { ...change, current: credentials.password },
-    null,
-    400,
-  );
+  await save("Password", { ...change, current: "wrong" }, null, 400);
   await save("Consultations", {}, null, 400);
   rows = await save("Billing", { method: "Cash" }, invoice.id);
   assert.equal(rows.find((x) => x.id === invoice.id).status, "Paid");
@@ -342,6 +337,7 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
     { role: "Nurse", permissions: JSON.stringify([...keys, "Triage.create"]) },
     cashier.id,
   );
+  cookie = "";
   await call({
     action: "login",
     name: "Renamed",
@@ -349,4 +345,73 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
   });
   await save("Triage", triage);
   await save("Appointments", {}, firstVisit, 400);
+
+  const manage = (operation, data = {}, status = 200, id = cashier.id) =>
+    call({ kind: "Staff", id, operation, data }, status);
+  const temp = { replacement: "Temporary-999", confirmation: "Temporary-999" };
+  await manage("Reset password", temp, 400);
+  await manage("Deactivate account", {}, 400);
+  await save(
+    "Password",
+    { ...change, current: credentials.password },
+    cashier.id,
+    400,
+  );
+  const self = {
+    current: credentials.password,
+    replacement: "Personal-111",
+    confirmation: "Personal-111",
+  };
+  await save("Password", self);
+  const activeSid = cookie;
+  const signin = (password, status = 200) =>
+    call({ action: "login", name: "Renamed", password }, status);
+  cookie = "";
+  await signin(credentials.password, 400);
+  await signin(self.replacement);
+  const otherSid = cookie;
+  cookie = adminCookie;
+  const owner = (await current()).rows.find((r) => r.role === "Administrator");
+  await manage("Reset password", temp, 400, owner.id);
+  await manage("Deactivate account", {}, 400, owner.id);
+  await manage("Reset password", { ...temp, confirmation: "wrong" }, 400);
+  const reset = await manage("Reset password", temp);
+  assert(!JSON.stringify(reset).includes(temp.replacement));
+  for (const sid of [activeSid, otherSid]) {
+    cookie = sid;
+    assert.equal((await current()).user, undefined);
+  }
+  await signin(self.replacement, 400);
+  assert.equal(await signin(temp.replacement), undefined);
+  assert.equal((await current()).user.mustChange, true);
+  assert.equal((await current()).rows, undefined);
+  await save("Profile", { name: "Invalid" }, null, 400);
+  await save("Triage", triage, null, 400);
+  await save("Password", { ...self, current: temp.replacement });
+  assert.equal((await current()).user.role, "Nurse");
+  const replaced = cookie;
+  cookie = adminCookie;
+  const inactive = await manage("Deactivate account");
+  assert.equal(inactive.find((r) => r.id === cashier.id).status, "Inactive");
+  await manage("Deactivate account", {}, 400);
+  cookie = replaced;
+  assert.equal((await current()).user, undefined);
+  await signin(self.replacement, 400);
+  cookie = adminCookie;
+  await manage("Reset password", temp);
+  cookie = "";
+  await signin(temp.replacement, 400);
+  cookie = adminCookie;
+  const restored = await manage("Reactivate account");
+  assert.equal(restored.find((r) => r.id === cashier.id).status, "Active");
+  assert(
+    restored.some(
+      (r) => r.kind === "Audit" && r.service.includes("Reactivate account"),
+    ),
+  );
+  cookie = replaced;
+  assert.equal((await current()).user, undefined);
+  await signin(temp.replacement);
+  await save("Password", { ...self, current: temp.replacement });
+  assert((await current()).grants.includes("Triage.create"));
 });

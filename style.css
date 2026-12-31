@@ -769,3 +769,11 @@ nav strong[role="button"] {
 .grant label:not(:first-child) {
   font-size: 12px;
 }
+small.Active {
+  background: #dff8ef;
+  color: #007858;
+}
+small.Inactive {
+  background: #fce8eb;
+  color: #a12a36;
+}

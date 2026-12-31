@@ -37,7 +37,7 @@ Pushes to main on MeshacDrax/Afya360 trigger a Vercel production build. Check th
 
 ## Password changes and visit records
 
-In a private installation, administrators can open Account from their initials, choose Change password and enter their current password and a different one of 8–128 characters twice. Other sessions for that account end immediately. The original credentials file and bootstrap variable do not update. Save your new password in a password manager.
+In a private installation, all signed-in staff can open Account from their initials, choose Change password and enter their current password and a different one of 8–128 characters twice. Other sessions for that account end immediately. The original credentials file and bootstrap variable do not update. Save your new password in a password manager.
 
 For a booked visit, open the appointment and choose New consultation. Check the date, time, clinician and appointment number before saving. From the patient or consultation screen select the specific visit, or choose No appointment / walk-in. To associate older notes, open the consultation and choose Link appointment. Change appointment corrects an existing link.
 
@@ -52,3 +52,9 @@ In Staff, choose Add staff or select an existing staff row and choose Manage rol
 Select your initials and Edit profile to change your name, email, phone and department. Your name is your sign-in identifier. Changing it requires using the new name on subsequent sign-ins. Editing a profile cannot change a role.
 
 Open an appointment and choose Record vitals to preselect that visit. Alternatively choose the patient and appointment in Triage. Use Link appointment to associate an older reading. Staff with Triage and Appointments access can print the recorded blood pressure, temperature, pulse, weight and oxygen saturation alongside each visit. New readings include the recording time in East Africa Time. Unlinked readings remain separate.
+
+## Account management
+
+Administrators can select a non-administrator in Staff and confirm Reset password, Deactivate account or Reactivate account. Share the temporary password privately. Resetting a password signs out all sessions and restricts access to password replacement and sign-out until a new password is set. Resetting a disabled account leaves it disabled. Reactivation retains its role and permissions. The Staff table shows current status. Administrative actions are recorded in Audit without password values.
+
+All staff can use Account → Change password with their current password. Use a unique password of 8–128 characters. Changing it keeps the current browser signed in with a new session and ends all other sessions.

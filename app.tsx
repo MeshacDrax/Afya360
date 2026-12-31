@@ -253,13 +253,21 @@ function App() {
       await api(
         !user
           ? { action: "login", ...d }
-          : { kind: m.kind, id: m.r?.id, data: d },
+          : user.mustChange
+            ? { kind: "Password", data: d }
+            : { kind: m.kind, id: m.r?.id, operation: m.operation, data: d },
       );
       go(p, filter);
       msg(
-        m?.kind === "Password"
+        m?.kind === "Password" || user?.mustChange
           ? "Password changed. Other sessions signed out."
-          : "Saved successfully",
+          : m?.operation === "Reset password"
+            ? "Temporary password set. Share it privately."
+            : m?.operation === "Deactivate account"
+              ? "Account deactivated"
+              : m?.operation === "Reactivate account"
+                ? "Account reactivated"
+                : "Saved successfully",
       );
       setTimeout(() => msg(""), 2000);
     } catch (e) {
@@ -276,6 +284,72 @@ function App() {
       Afya<span>360</span>
     </h2>
   );
+  function newPasswords(temp) {
+    return (
+      <>
+        <label>
+          {temp ? "Temporary password" : "New password"}
+          <input
+            required
+            minLength={8}
+            maxLength={128}
+            type="password"
+            name="replacement"
+            autoComplete="new-password"
+          />
+        </label>
+        <label>
+          {temp ? "Confirm temporary password" : "Confirm new password"}
+          <input
+            required
+            type="password"
+            name="confirmation"
+            autoComplete="new-password"
+          />
+        </label>
+        <sub>Use 8–128 characters.</sub>
+      </>
+    );
+  }
+  function passwordForm(forced) {
+    return (
+      <form key="password-change" onSubmit={submit}>
+        {forced && (
+          <>
+            {brand}
+            <h3>Change your temporary password</h3>
+            <sub>{user.name}, choose a new password to continue.</sub>
+          </>
+        )}
+        <label>
+          {forced ? "Temporary password" : "Current password"}
+          <input
+            required
+            type="password"
+            name="current"
+            autoComplete="current-password"
+          />
+        </label>
+        {newPasswords(false)}
+        <sub>Changing your password signs you out on other devices.</sub>
+        <em role="alert">{err}</em>
+        <button disabled={busy}>Save new password</button>
+        {forced && (
+          <button
+            type="button"
+            className="plain"
+            onClick={async () => {
+              go("Dashboard");
+              await api({ action: "logout" });
+            }}
+          >
+            Sign out
+          </button>
+        )}
+      </form>
+    );
+  }
+  if (user?.mustChange) return <center>{passwordForm(true)}</center>;
   if (!user)
     return (
       <center>
@@ -573,7 +647,7 @@ function App() {
       Inventory: ["name", "batch", "expiry", "qty", "price"],
       Pharmacy: ["patient", "drug", "qty", "status"],
       Billing: ["patient", "service", "amount", "status"],
-      Staff: ["name", "role", "department", "email", "phone"],
+      Staff: ["name", "role", "status", "department", "email", "phone"],
       Audit: ["name", "service", "time"],
     }[k] || [
       "patient",
@@ -1027,64 +1101,64 @@ function App() {
           <article className="dialog">
             <header>
               <h3>
-                {m.kind === "Password"
-                  ? "Change password"
-                  : m.kind === "Patients" && m.r
-                    ? facility.name + " · Patient record"
-                    : m.form == null
-                      ? m.kind
-                      : m.r
-                        ? m.kind === "Staff"
-                          ? "Manage role and permissions"
-                          : m.kind + " · Confirm update"
-                        : action[m.kind]}
+                {m.operation ||
+                  (m.kind === "Password"
+                    ? "Change password"
+                    : m.kind === "Patients" && m.r
+                      ? facility.name + " · Patient record"
+                      : m.form == null
+                        ? m.kind
+                        : m.r
+                          ? m.kind === "Staff"
+                            ? "Manage role and permissions"
+                            : m.kind + " · Confirm update"
+                          : action[m.kind])}
               </h3>
               <button className="plain" onClick={() => modal(null)}>
                 <X />
               </button>
             </header>
-            {m.kind === "Password" ? (
+            {m.operation ? (
               <form onSubmit={submit}>
-                <label>
-                  Current password
-                  <input
-                    required
-                    type="password"
-                    name="current"
-                    autoComplete="current-password"
-                  />
-                </label>
-                <label>
-                  New password
-                  <input
-                    required
-                    minLength={8}
-                    maxLength={128}
-                    type="password"
-                    name="replacement"
-                    autoComplete="new-password"
-                  />
-                </label>
-                <label>
-                  Confirm new password
-                  <input
-                    required
-                    type="password"
-                    name="confirmation"
-                    autoComplete="new-password"
-                  />
-                </label>
-                <sub>
-                  Use 8–128 characters. Changing your password signs you out on
-                  other devices.
-                </sub>
+                <strong>
+                  {m.r.name} · {m.r.role} · #{m.r.id}
+                </strong>
+                {m.operation === "Reset password" ? (
+                  <>
+                    <sub>
+                      This ends all current sessions. Share the temporary
+                      password privately. The staff member must replace it
+                      before accessing records. Account status stays unchanged.
+                    </sub>
+                    {newPasswords(true)}
+                  </>
+                ) : (
+                  <sub>
+                    {m.operation === "Deactivate account"
+                      ? "This immediately ends all sessions and blocks sign-in. Records and permissions are retained."
+                      : "This restores sign-in with the saved role and permissions. Previous sessions stay signed out."}
+                  </sub>
+                )}
                 <em role="alert">{err}</em>
-                <button disabled={busy}>Save new password</button>
+                <div className="actions">
+                  <button
+                    type="button"
+                    className="plain"
+                    onClick={() => details(m.r)}
+                  >
+                    Cancel
+                  </button>
+                  <button disabled={busy}>
+                    Confirm {m.operation.toLowerCase()}
+                  </button>
+                </div>
               </form>
+            ) : m.kind === "Password" ? (
+              passwordForm(false)
             ) : m.kind === "Account" ? (
               <div className="actions">
                 <button onClick={() => open("Profile")}>Edit profile</button>
-                {admin && !demo && (
+                {(!admin || !demo) && (
                   <button onClick={() => open("Password", null, null)}>
                     Change password
                   </button>
@@ -1110,6 +1184,8 @@ function App() {
                         ([k]) =>
                           k !== "kind" &&
                           k !== "permissions" &&
+                          k !== "active" &&
+                          k !== "mustChange" &&
                           (k !== "appointment" || ok("Appointments")),
                       )
                       .map(([k, v]) => (
@@ -1283,9 +1359,31 @@ function App() {
                     {m.kind === "Staff" &&
                       admin &&
                       m.r.role !== "Administrator" && (
-                        <button onClick={() => open("Staff", m.r, "access")}>
-                          Manage role and permissions
-                        </button>
+                        <div className="actions">
+                          <button onClick={() => open("Staff", m.r, "access")}>
+                            Manage role and permissions
+                          </button>
+                          {[
+                            "Reset password",
+                            m.r.active === false
+                              ? "Reactivate account"
+                              : "Deactivate account",
+                          ].map((operation) => (
+                            <button
+                              key={operation}
+                              className="plain"
+                              onClick={() => {
+                                error("");
+                                modal({ ...m, operation });
+                              }}
+                            >
+                              {operation}
+                            </button>
+                          ))}
+                          {m.r.mustChange && (
+                            <sub>Password change required at next sign-in.</sub>
+                          )}
+                        </div>
                       )}
                     {m.kind === "Appointments" && (
                       <div className="visit">
