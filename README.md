@@ -27,7 +27,7 @@ Express and the selected database store JSON records in a single table initializ
 
 ## Vercel and Neon
 
-Connect the dedicated Neon project to Vercel production with its pooled DATABASE_URL (TLS required). Set ADMIN_PASSWORD as a sensitive production variable with a unique random value at least 16 characters long before first sign-in. Only the initial administrator (Grace Mwangi) and facility are initialized. Changing the variable later does not reset an existing password. Never reuse public demo credentials. Preview builds should have neither secret. Production refuses requests without DATABASE_URL.
+Connect the dedicated Neon project to Vercel production with its pooled DATABASE_URL (TLS required). Set ADMIN_PASSWORD as a sensitive production variable with a unique random value at least 8 characters long before first sign-in. Only the initial administrator (Grace Mwangi) and facility are initialized. Changing the variable later does not reset an existing password. Never reuse public demo credentials. Preview builds should have neither secret. Production refuses requests without DATABASE_URL.
 
 PostgreSQL persists records and hashed session identifiers. Writes and current reads use a table lock per transaction to serialize inventory and billing changes across function instances. This intentionally limits throughput. No temporary demo records are imported. Clinical use still requires privacy, security, backup and regulatory review.
 
@@ -37,8 +37,10 @@ Pushes to main on MeshacDrax/Afya360 trigger a Vercel production build. Check th
 
 ## Password changes and visit records
 
-In a private installation, administrators can open Account from their initials, choose Change password and enter their current password and a different one of 12–128 characters twice. Other sessions for that account end immediately. The original credentials file and bootstrap variable do not update. Save your new password in a password manager.
+In a private installation, administrators can open Account from their initials, choose Change password and enter their current password and a different one of 8–128 characters twice. Other sessions for that account end immediately. The original credentials file and bootstrap variable do not update. Save your new password in a password manager.
 
 For a booked visit, open the appointment and choose New consultation. Check the date, time, clinician and appointment number before saving. From the patient or consultation screen select the specific visit, or choose No appointment / walk-in. To associate older notes, open the consultation and choose Link appointment. Change appointment corrects an existing link.
 
 Open Patients, select a patient and choose Print record. Staff with consultation access see diagnoses grouped under each appointment and a separate list of unlinked consultations by recording date. No diagnosis is inferred from matching dates.
+
+The appointment detail view also starts prescriptions and lab orders with the visit preselected. New prescriptions have a separate dosage field. Existing prescriptions and laboratory orders can be associated from their detail view by a doctor or administrator. The patient printout includes linked treatments, medicines, dosage, instructions and test results for authorized viewers. A pending test is shown as pending. Legacy instructions are retained without inferring dosage from stock quantity.

@@ -62,11 +62,17 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
     .split(";")[0];
   const change = {
     current: login.password,
-    replacement: "Different-password123",
-    confirmation: "Different-password123",
+    replacement: "Pass1234",
+    confirmation: "Pass1234",
   };
   await save("Password", { ...change, current: "wrong" }, null, 400);
   await save("Password", { ...change, confirmation: "typo" }, null, 400);
+  await save(
+    "Password",
+    { ...change, replacement: "Abc1234", confirmation: "Abc1234" },
+    null,
+    400,
+  );
   const prior = cookie;
   const changed = await save("Password", change);
   assert.notEqual(cookie, prior);
@@ -141,6 +147,39 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
       expiry: "2099-01-01",
     })
   )[1].id;
+  const order = {
+    patient: String(patient),
+    appointment: String(firstVisit),
+    test: "Example test",
+  };
+  await save("Laboratory", { ...order, patient: String(second) }, null, 400);
+  const lab = (await save("Laboratory", order))[1];
+  const labResult = (
+    await save("Laboratory", { result: "Negative" }, lab.id)
+  ).find((r) => r.id === lab.id);
+  assert.equal(labResult.appointment, firstVisit);
+  const relinked = (
+    await save(
+      "Laboratory",
+      { appointment: String(laterVisit), previous: String(firstVisit) },
+      lab.id,
+    )
+  ).find((r) => r.id === lab.id);
+  assert.equal(relinked.result, "Negative");
+  assert.equal(relinked.appointment, laterVisit);
+  await save(
+    "Pharmacy",
+    {
+      patient: String(second),
+      appointment: String(firstVisit),
+      drug: String(drug),
+      dosage: "example dose",
+      qty: "1",
+      instructions: "demo",
+    },
+    null,
+    400,
+  );
   let rx = (
     await save("Pharmacy", {
       patient: String(patient),
@@ -149,6 +188,11 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
       instructions: "demo",
     })
   )[1].id;
+  const linkedRx = (
+    await save("Pharmacy", { appointment: String(firstVisit) }, rx)
+  ).find((r) => r.id === rx);
+  assert.equal(linkedRx.appointment, firstVisit);
+  assert.equal(linkedRx.instructions, "demo");
   await save("Pharmacy", {}, rx, 400);
   let rows = await save("Inventory", { qty: "2" }, drug);
   assert.equal(rows.find((x) => x.id === drug).qty, 7);
@@ -188,7 +232,13 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
   await save("Pharmacy", {}, rx, 400);
   let invoice = rows.find((x) => x.kind === "Billing");
   assert.equal(invoice.amount, 120);
-  let credentials = { name: "Test cashier", password: "Testing1234" };
+  let credentials = { name: "Test cashier", password: "Test1234" };
+  await save(
+    "Staff",
+    { name: "Short", password: "Test123", role: "Cashier" },
+    null,
+    400,
+  );
   await save("Staff", { ...credentials, role: "Cashier" });
   rows = await call({ action: "login", ...credentials });
   assert(

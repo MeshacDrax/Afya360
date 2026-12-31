@@ -56,9 +56,9 @@ const fields = {
   Appointments: "patient visit time doctor service",
   Triage: "patient bp temperature pulse weight oxygen",
   Consultations: "patient appointment notes diagnosis treatment followup?",
-  Laboratory: "patient test",
+  Laboratory: "patient appointment test",
   Admissions: "patient ward bed notes",
-  Pharmacy: "patient drug qty instructions",
+  Pharmacy: "patient appointment drug qty dosage instructions",
   Inventory: "name batch expiry qty minimum price",
   Billing: "patient service amount",
   Staff: "name role password",
@@ -116,6 +116,7 @@ async function api(body) {
   data = v;
   root.render(<App />);
 }
+const clinicalKinds = ["Consultations", "Pharmacy", "Laboratory"];
 function App() {
   let [p, page] = state("Dashboard"),
     [q, search] = state(""),
@@ -150,7 +151,7 @@ function App() {
   async function submit(e) {
     e.preventDefault();
     let d = Object.fromEntries(new FormData(e.target));
-    if (m?.kind === "Consultations" && m.r)
+    if (clinicalKinds.includes(m?.kind) && m.r && m.form === "appointment")
       d.previous = String(m.r.appointment || "");
     lock(true);
     try {
@@ -276,57 +277,117 @@ function App() {
     apt
       .filter((v) => v.patient === Number(patient))
       .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+  const clinicalRecords = rows.filter((r) => clinicalKinds.includes(r.kind));
+  function clinicalEntry(r) {
+    return (
+      <div className="clinicalEntry" key={r.id}>
+        {r.kind === "Consultations" ? (
+          <>
+            <div>
+              <b>Diagnosis</b> {r.diagnosis}
+            </div>
+            <div>
+              <b>Treatment</b> {r.treatment || "Not recorded"}
+            </div>
+          </>
+        ) : r.kind === "Pharmacy" ? (
+          <>
+            <div>
+              <b>Medicine</b>{" "}
+              {stock.find((med) => med.id == r.drug)?.name ||
+                "Medicine #" + r.drug}{" "}
+              · {r.status}
+            </div>
+            <div>
+              <b>Dosage</b> {r.dosage || "Not recorded separately"}
+            </div>
+            <div>
+              <b>Instructions</b> {r.instructions || "Not recorded"}
+            </div>
+          </>
+        ) : (
+          <div>
+            <b>{r.test}</b>{" "}
+            {r.status === "Completed"
+              ? r.result || "Result unavailable"
+              : "Result pending"}
+          </div>
+        )}
+      </div>
+    );
+  }
+  function visitCare(v) {
+    const linked = clinicalRecords.filter(
+      (r) => r.patient === v.patient && r.appointment === v.id,
+    );
+    return clinicalKinds.filter(ok).map((kind) => {
+      const items = linked.filter((r) => r.kind === kind);
+      return (
+        <div className="careGroup" key={kind}>
+          {kind !== "Consultations" && (
+            <h4>
+              {kind === "Pharmacy"
+                ? "Prescribed medicines"
+                : "Laboratory results"}
+            </h4>
+          )}
+          {items.length ? (
+            items.map(clinicalEntry)
+          ) : (
+            <sub>
+              {
+                {
+                  Consultations: "No diagnosis or treatment linked",
+                  Pharmacy: "No prescriptions linked",
+                  Laboratory: "No tests linked",
+                }[kind]
+              }
+            </sub>
+          )}
+        </div>
+      );
+    });
+  }
   function history(patient) {
-    const appointments = patientVisits(patient),
-      notes = list("Consultations").filter((c) => c.patient === patient);
-    const separate = notes.filter(
-      (c) => !appointments.some((a) => a.id === c.appointment),
+    const appointments = patientVisits(patient);
+    const separate = clinicalRecords.filter(
+      (r) =>
+        r.patient === patient &&
+        !appointments.some((v) => v.id === r.appointment),
     );
     return (
       <div className="visits">
         <h3>
-          {ok("Consultations") ? "Appointments and diagnoses" : "Appointments"}
+          {ok("Consultations")
+            ? "Appointment history and clinical findings"
+            : "Appointments"}
         </h3>
         {!appointments.length && <p>No appointments recorded.</p>}
-        {appointments.map((v) => {
-          const linked = notes.filter((c) => c.appointment === v.id);
-          return (
-            <div className="visit" key={v.id}>
-              <strong>
-                {v.date} · {v.time} · {v.status}
-              </strong>
-              <sub>
-                {v.doctor} · {v.service} · #{v.id}
-              </sub>
-              {ok("Consultations") &&
-                (linked.length ? (
-                  linked.map((c) => (
-                    <div key={c.id}>
-                      <b>Diagnosis</b> {c.diagnosis}
-                    </div>
-                  ))
-                ) : (
-                  <div>No diagnosis linked</div>
-                ))}
-              <button className="link" onClick={() => details(v)}>
-                Open appointment
-              </button>
-            </div>
-          );
-        })}
-        {separate.length > 0 && (
+        {appointments.map((v) => (
+          <div className="visit" key={v.id}>
+            <strong>
+              {v.date} · {v.time} · {v.status}
+            </strong>
+            <sub>
+              {v.doctor} · {v.service} · #{v.id}
+            </sub>
+            {visitCare(v)}
+            <button className="link" onClick={() => details(v)}>
+              Open appointment
+            </button>
+          </div>
+        ))}
+        {!!separate.length && (
           <>
-            <h3>Consultations without a linked appointment</h3>
-            {separate.map((c) => (
-              <div className="visit" key={c.id}>
+            <h3>Records without a linked appointment</h3>
+            {separate.map((r) => (
+              <div key={r.id} className="visit">
                 <strong>
-                  {c.date} · Consultation #{c.id}
+                  {r.date} · {r.kind} #{r.id}
                 </strong>
-                <div>
-                  <b>Diagnosis</b> {c.diagnosis}
-                </div>
-                <button className="link" onClick={() => details(c)}>
-                  Review consultation
+                {clinicalEntry(r)}
+                <button className="link" onClick={() => details(r)}>
+                  Review record
                 </button>
               </div>
             ))}
@@ -871,7 +932,7 @@ function App() {
                   New password
                   <input
                     required
-                    minLength={12}
+                    minLength={8}
                     maxLength={128}
                     type="password"
                     name="replacement"
@@ -888,7 +949,7 @@ function App() {
                   />
                 </label>
                 <sub>
-                  Use 12–128 characters. Changing your password signs you out on
+                  Use 8–128 characters. Changing your password signs you out on
                   other devices.
                 </sub>
                 <em role="alert">{err}</em>
@@ -918,7 +979,11 @@ function App() {
                 {m.r && (
                   <div className="details">
                     {Object.entries(m.r)
-                      .filter(([k]) => k !== "kind")
+                      .filter(
+                        ([k]) =>
+                          k !== "kind" &&
+                          (k !== "appointment" || ok("Appointments")),
+                      )
                       .map(([k, v]) => (
                         <div key={k}>
                           <sub>{labels[k] || cap(k)}</sub>
@@ -977,7 +1042,8 @@ function App() {
                                 name={k}
                                 key={k === "appointment" ? m.patient : k}
                                 onChange={
-                                  k === "patient" && m.kind === "Consultations"
+                                  k === "patient" &&
+                                  clinicalKinds.includes(m.kind)
                                     ? (e) =>
                                         modal({
                                           ...m,
@@ -1036,6 +1102,13 @@ function App() {
                                         : "text"
                                 }
                                 min="1"
+                                minLength={k === "password" ? 8 : undefined}
+                                maxLength={k === "password" ? 128 : undefined}
+                                placeholder={
+                                  k === "password"
+                                    ? "8–128 characters"
+                                    : undefined
+                                }
                               />
                             )}
                           </label>
@@ -1059,51 +1132,44 @@ function App() {
                 ) : (
                   <>
                     {next(m.r)}
-                    {m.kind === "Appointments" && can("Consultations") && (
-                      <>
-                        {list("Consultations")
-                          .filter(
-                            (c) =>
-                              c.appointment === m.r.id &&
-                              c.patient === m.r.patient,
-                          )
-                          .map((c) => (
-                            <p key={c.id}>Diagnosis · {c.diagnosis}</p>
+                    {m.kind === "Appointments" && (
+                      <div className="visit">
+                        {visitCare(m.r)}
+                        <div className="actions">
+                          {clinicalKinds.filter(can).map((k) => (
+                            <button
+                              key={k}
+                              className="link"
+                              onClick={() =>
+                                open(k, null, fields[k], m.r.patient, m.r.id)
+                              }
+                            >
+                              {action[k]}
+                            </button>
                           ))}
+                        </div>
+                      </div>
+                    )}
+                    {clinicalKinds.includes(m.kind) &&
+                      can(m.kind) &&
+                      ok("Appointments") && (
                         <button
                           className="link"
                           onClick={() =>
                             open(
-                              "Consultations",
-                              null,
-                              fields.Consultations,
+                              m.kind,
+                              m.r,
+                              "appointment",
                               m.r.patient,
-                              m.r.id,
+                              m.r.appointment,
                             )
                           }
                         >
-                          New consultation
+                          {m.r.appointment
+                            ? "Change appointment"
+                            : "Link appointment"}
                         </button>
-                      </>
-                    )}
-                    {m.kind === "Consultations" && can("Consultations") && (
-                      <button
-                        className="link"
-                        onClick={() =>
-                          open(
-                            "Consultations",
-                            m.r,
-                            "appointment",
-                            m.r.patient,
-                            m.r.appointment,
-                          )
-                        }
-                      >
-                        {m.r.appointment
-                          ? "Change appointment"
-                          : "Link appointment"}
-                      </button>
-                    )}
+                      )}
                     {m.kind === "Patients" && (
                       <>
                         {ok("Appointments") && history(m.r.id)}

@@ -18,7 +18,8 @@ function handle(req, store, token) {
   if (!all().length) {
     if (
       cloud &&
-      (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 16)
+      (!process.env.ADMIN_PASSWORD ||
+        process.env.ADMIN_PASSWORD.trim().length < 8)
     )
       throw Error("Bootstrap secret required");
     staff(
@@ -211,11 +212,11 @@ function handle(req, store, token) {
           throw Error("Current password is incorrect.");
         if (
           !d.replacement ||
-          d.replacement.trim().length < 12 ||
+          d.replacement.trim().length < 8 ||
           d.replacement.length > 128 ||
           d.current === d.replacement
         )
-          throw Error("Use a different password with 12–128 characters.");
+          throw Error("Use a different password with 8–128 characters.");
         if (d.replacement !== d.confirmation)
           throw Error("New passwords do not match.");
         const salt = randomUUID();
@@ -224,7 +225,11 @@ function handle(req, store, token) {
         store.login = { id: user.id, token: randomUUID() };
         id = user.id;
       } else if (id) {
-        if (kind === "Consultations") {
+        if (
+          ["Consultations", "Pharmacy", "Laboratory"].includes(kind) &&
+          Object.hasOwn(d, "appointment")
+        ) {
+          check(admin || user.role === "Doctor");
           const appointment = visitFor(r.patient);
           if ((r.appointment || null) !== (Number(d.previous) || null))
             throw Error("Appointment link changed. Reload and try again.");
@@ -285,7 +290,8 @@ function handle(req, store, token) {
           d.name &&
             roles[d.role] &&
             Object.hasOwn(roles, d.role) &&
-            d.password?.length >= 10 &&
+            d.password?.trim().length >= 8 &&
+            d.password.length <= 128 &&
             !rows.some((x) => x.name === d.name),
         );
         staff(d.name, d.role, d.password);
@@ -316,6 +322,8 @@ function handle(req, store, token) {
             d.qty = +d.qty;
             break;
           case "Pharmacy":
+            d.appointment = d.appointment ? visitFor(d.patient) : null;
+            if (d.dosage !== undefined) check(d.dosage.trim());
             check(
               (admin || user.role === "Doctor") &&
                 get(d.drug, "Inventory") &&
@@ -354,6 +362,8 @@ function handle(req, store, token) {
             check(user.role !== "Doctor" && d.bp);
             break;
           case "Laboratory":
+            check(!Object.hasOwn(d, "result"));
+            d.appointment = d.appointment ? visitFor(d.patient) : null;
             check(user.role !== "Technician" && d.test);
             d.status = "Pending";
             break;
@@ -383,7 +393,8 @@ function handle(req, store, token) {
             : kind +
               " #" +
               (id || all()[0].id) +
-              (kind === "Consultations"
+              (["Consultations", "Laboratory", "Pharmacy"].includes(kind) &&
+              Object.hasOwn(d, "appointment")
                 ? " · Appointment " + (d.appointment || "unlinked")
                 : ""),
         time: new Date().toISOString(),

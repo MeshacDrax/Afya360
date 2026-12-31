@@ -694,3 +694,41 @@ nav strong[role="button"] {
     break-inside: avoid;
   }
 }
+.visit h4 {
+  font-size: 13px;
+  margin: 12px 0 3px;
+  color: var(--muted);
+  break-after: avoid;
+}
+.visit .clinicalEntry {
+  break-inside: avoid;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.visit .clinicalEntry div {
+  margin: 2px 0;
+}
+.visit .clinicalEntry + .clinicalEntry {
+  margin-top: 9px;
+}
+.visit b {
+  margin-right: 5px;
+}
+@media print {
+  .visit {
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .visit > strong {
+    font-size: 14px;
+    break-after: avoid;
+  }
+  .visit h4 {
+    font-size: 12px;
+    color: #39495d;
+    margin-top: 8px;
+  }
+  .visit .clinicalEntry {
+    margin-top: 3px;
+  }
+}
