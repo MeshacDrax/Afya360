@@ -192,8 +192,44 @@ function handle(req, store, token) {
               "__proto__",
             ].includes(key),
         );
-      if (id) {
-        if (kind === "Pharmacy") {
+      const visitFor = (patient) => {
+        if (d.appointment === "walk-in") return null;
+        const visit = get(d.appointment, "Appointments");
+        if (!visit || visit.patient !== patient)
+          throw Error("Select an appointment for this patient.");
+        return visit.id;
+      };
+      if (kind === "Password") {
+        check(admin && !demo && !id);
+        if (
+          !d.current ||
+          !timingSafeEqual(
+            Buffer.from(hash(d.current, user.salt)),
+            Buffer.from(user.hash),
+          )
+        )
+          throw Error("Current password is incorrect.");
+        if (
+          !d.replacement ||
+          d.replacement.trim().length < 12 ||
+          d.replacement.length > 128 ||
+          d.current === d.replacement
+        )
+          throw Error("Use a different password with 12–128 characters.");
+        if (d.replacement !== d.confirmation)
+          throw Error("New passwords do not match.");
+        const salt = randomUUID();
+        update(user, { salt, hash: hash(d.replacement, salt) });
+        store.revoke = user.id;
+        store.login = { id: user.id, token: randomUUID() };
+        id = user.id;
+      } else if (id) {
+        if (kind === "Consultations") {
+          const appointment = visitFor(r.patient);
+          if ((r.appointment || null) !== (Number(d.previous) || null))
+            throw Error("Appointment link changed. Reload and try again.");
+          update(r, { appointment });
+        } else if (kind === "Pharmacy") {
           check(
             (admin || user.role === "Pharmacist") && r.status === "Pending",
           );
@@ -311,7 +347,8 @@ function handle(req, store, token) {
             d.status = "Scheduled";
             break;
           case "Consultations":
-            check(d.diagnosis && d.notes);
+            check(d.diagnosis?.trim() && d.notes);
+            d.appointment = d.appointment ? visitFor(d.patient) : null;
             break;
           case "Triage":
             check(user.role !== "Doctor" && d.bp);
@@ -340,7 +377,15 @@ function handle(req, store, token) {
       }
       add("Audit", {
         name: user.name,
-        service: kind + " #" + (id || all()[0].id),
+        service:
+          kind === "Password"
+            ? "Changed own password"
+            : kind +
+              " #" +
+              (id || all()[0].id) +
+              (kind === "Consultations"
+                ? " · Appointment " + (d.appointment || "unlinked")
+                : ""),
         time: new Date().toISOString(),
       });
 

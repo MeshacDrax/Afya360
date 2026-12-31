@@ -46,9 +46,86 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
   });
   const save = async (kind, data, id, status) =>
     call({ kind, data, id }, status);
+  const login = {
+    action: "login",
+    name: "Grace Mwangi",
+    password: "TestAdminPass-12345",
+  };
+  const other = (
+    await fetch("http://localhost:3901/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(login),
+    })
+  ).headers
+    .get("set-cookie")
+    .split(";")[0];
+  const change = {
+    current: login.password,
+    replacement: "Different-password123",
+    confirmation: "Different-password123",
+  };
+  await save("Password", { ...change, current: "wrong" }, null, 400);
+  await save("Password", { ...change, confirmation: "typo" }, null, 400);
+  const prior = cookie;
+  const changed = await save("Password", change);
+  assert.notEqual(cookie, prior);
+  assert(!JSON.stringify(changed).includes(change.replacement));
+  for (const sid of [prior, other, cookie]) {
+    const result = await (
+      await fetch("http://localhost:3901/api", { headers: { cookie: sid } })
+    ).json();
+    assert.equal(!!result.user, sid === cookie);
+  }
+  await call({ action: "logout" });
+  await call(login, 400);
+  await call({ ...login, password: change.replacement });
   let patient = (
     await save("Patients", { name: "Test", phone: "123", birth: "2001-01-01" })
   )[1].id;
+  const second = (
+    await save("Patients", {
+      name: "Second",
+      phone: "321",
+      birth: "1999-01-01",
+    })
+  )[1].id;
+  const book = async (time) =>
+    (
+      await save("Appointments", {
+        patient: String(patient),
+        visit: "2025-02-10",
+        time,
+        doctor: "Dr Demo",
+        service: "Review",
+      })
+    )[1].id;
+  const firstVisit = await book("08:00"),
+    laterVisit = await book("14:00");
+  const notes = {
+    patient: String(patient),
+    diagnosis: "Example",
+    notes: "Test",
+    appointment: String(firstVisit),
+  };
+  await save("Consultations", { ...notes, patient: String(second) }, null, 400);
+  const record = (await save("Consultations", notes))[1];
+  assert.equal(record.appointment, firstVisit);
+  const corrected = await save(
+    "Consultations",
+    { appointment: String(laterVisit), previous: String(firstVisit) },
+    record.id,
+  );
+  assert.equal(
+    corrected.find((r) => r.id === record.id).appointment,
+    laterVisit,
+  );
+  await save(
+    "Consultations",
+    { appointment: String(firstVisit), previous: String(firstVisit) },
+    record.id,
+    400,
+  );
   await save("Consultations", {
     patient: String(patient),
     diagnosis: "Demo",
@@ -116,6 +193,12 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
   rows = await call({ action: "login", ...credentials });
   assert(
     !rows.some((x) => x.kind === "Consultations" || x.kind === "Inventory"),
+  );
+  await save(
+    "Password",
+    { ...change, current: credentials.password },
+    null,
+    400,
   );
   await save("Consultations", {}, null, 400);
   rows = await save("Billing", { method: "Cash" }, invoice.id);

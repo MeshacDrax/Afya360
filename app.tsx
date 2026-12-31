@@ -55,7 +55,7 @@ const fields = {
   Patients: "name phone birth sex address? allergies conditions? insurance?",
   Appointments: "patient visit time doctor service",
   Triage: "patient bp temperature pulse weight oxygen",
-  Consultations: "patient notes diagnosis treatment followup?",
+  Consultations: "patient appointment notes diagnosis treatment followup?",
   Laboratory: "patient test",
   Admissions: "patient ward bed notes",
   Pharmacy: "patient drug qty instructions",
@@ -142,14 +142,16 @@ function App() {
     toggle(false);
     error("");
   }
-  function open(kind, r, form = fields[kind], patient) {
-    modal({ kind, r, form, patient });
+  function open(kind, r, form = fields[kind], patient, appointment) {
+    modal({ kind, r, form, patient, appointment });
     error("");
     search("");
   }
   async function submit(e) {
     e.preventDefault();
     let d = Object.fromEntries(new FormData(e.target));
+    if (m?.kind === "Consultations" && m.r)
+      d.previous = String(m.r.appointment || "");
     lock(true);
     try {
       await api(
@@ -158,7 +160,11 @@ function App() {
           : { kind: m.kind, id: m.r?.id, data: d },
       );
       go(p, filter);
-      msg("Saved successfully");
+      msg(
+        m?.kind === "Password"
+          ? "Password changed. Other sessions signed out."
+          : "Saved successfully",
+      );
       setTimeout(() => msg(""), 2000);
     } catch (e) {
       error(e.message);
@@ -255,8 +261,89 @@ function App() {
       "Admissions",
     ],
   ].filter((a) => ok(a[2]));
+  const visitLabel = (v) =>
+    v.date +
+    " · " +
+    v.time +
+    " · " +
+    v.doctor +
+    " · " +
+    v.service +
+    " (#" +
+    v.id +
+    ")";
+  const patientVisits = (patient) =>
+    apt
+      .filter((v) => v.patient === Number(patient))
+      .sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+  function history(patient) {
+    const appointments = patientVisits(patient),
+      notes = list("Consultations").filter((c) => c.patient === patient);
+    const separate = notes.filter(
+      (c) => !appointments.some((a) => a.id === c.appointment),
+    );
+    return (
+      <div className="visits">
+        <h3>
+          {ok("Consultations") ? "Appointments and diagnoses" : "Appointments"}
+        </h3>
+        {!appointments.length && <p>No appointments recorded.</p>}
+        {appointments.map((v) => {
+          const linked = notes.filter((c) => c.appointment === v.id);
+          return (
+            <div className="visit" key={v.id}>
+              <strong>
+                {v.date} · {v.time} · {v.status}
+              </strong>
+              <sub>
+                {v.doctor} · {v.service} · #{v.id}
+              </sub>
+              {ok("Consultations") &&
+                (linked.length ? (
+                  linked.map((c) => (
+                    <div key={c.id}>
+                      <b>Diagnosis</b> {c.diagnosis}
+                    </div>
+                  ))
+                ) : (
+                  <div>No diagnosis linked</div>
+                ))}
+              <button className="link" onClick={() => details(v)}>
+                Open appointment
+              </button>
+            </div>
+          );
+        })}
+        {separate.length > 0 && (
+          <>
+            <h3>Consultations without a linked appointment</h3>
+            {separate.map((c) => (
+              <div className="visit" key={c.id}>
+                <strong>
+                  {c.date} · Consultation #{c.id}
+                </strong>
+                <div>
+                  <b>Diagnosis</b> {c.diagnosis}
+                </div>
+                <button className="link" onClick={() => details(c)}>
+                  Review consultation
+                </button>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+    );
+  }
   const name = (r) => r.name || find(r.patient)?.name || r.service || "",
-    show = (k, v) => (["patient", "drug"].includes(k) ? find(v)?.name : v);
+    show = (k, v) =>
+      k === "appointment"
+        ? find(v)
+          ? visitLabel(find(v))
+          : "No linked appointment"
+        : ["patient", "drug"].includes(k)
+          ? find(v)?.name
+          : v;
   const match = (r, s) =>
     [...Object.values(r), name(r), find(r.drug)?.name]
       .join(" ")
@@ -300,6 +387,7 @@ function App() {
   }
   function table(a, k) {
     let cols = {
+      Consultations: ["patient", "date", "diagnosis", "appointment"],
       Appointments: ["patient", "time", "doctor", "service", "status"],
       Patients: ["name", "id", "phone", "sex", "birth"],
       Inventory: ["name", "batch", "expiry", "qty", "price"],
@@ -529,7 +617,15 @@ function App() {
             <Bell />
             {alerts.length > 0 && <u />}
           </button>
-          <strong onClick={() => open("Account", null, null)}>
+          <strong
+            role="button"
+            tabIndex={0}
+            aria-label="Account"
+            onKeyDown={(e) => {
+              if (["Enter", " "].includes(e.key)) open("Account", null, null);
+            }}
+            onClick={() => open("Account", null, null)}
+          >
             <i>
               {user.name
                 .split(" ")
@@ -746,26 +842,75 @@ function App() {
           <article className="dialog">
             <header>
               <h3>
-                {m.form == null
-                  ? m.kind
-                  : m.r
-                    ? m.kind + " · Confirm update"
-                    : action[m.kind]}
+                {m.kind === "Password"
+                  ? "Change password"
+                  : m.kind === "Patients" && m.r
+                    ? facility.name + " · Patient record"
+                    : m.form == null
+                      ? m.kind
+                      : m.r
+                        ? m.kind + " · Confirm update"
+                        : action[m.kind]}
               </h3>
               <button className="plain" onClick={() => modal(null)}>
                 <X />
               </button>
             </header>
-            {m.kind === "Account" ? (
-              <button
-                onClick={async () => {
-                  go("Dashboard");
-                  await api({ action: "logout" });
-                }}
-              >
-                <LogOut />
-                Sign out
-              </button>
+            {m.kind === "Password" ? (
+              <form onSubmit={submit}>
+                <label>
+                  Current password
+                  <input
+                    required
+                    type="password"
+                    name="current"
+                    autoComplete="current-password"
+                  />
+                </label>
+                <label>
+                  New password
+                  <input
+                    required
+                    minLength={12}
+                    maxLength={128}
+                    type="password"
+                    name="replacement"
+                    autoComplete="new-password"
+                  />
+                </label>
+                <label>
+                  Confirm new password
+                  <input
+                    required
+                    type="password"
+                    name="confirmation"
+                    autoComplete="new-password"
+                  />
+                </label>
+                <sub>
+                  Use 12–128 characters. Changing your password signs you out on
+                  other devices.
+                </sub>
+                <em role="alert">{err}</em>
+                <button disabled={busy}>Save new password</button>
+              </form>
+            ) : m.kind === "Account" ? (
+              <div className="actions">
+                {admin && !demo && (
+                  <button onClick={() => open("Password", null, null)}>
+                    Change password
+                  </button>
+                )}
+                <button
+                  onClick={async () => {
+                    go("Dashboard");
+                    await api({ action: "logout" });
+                  }}
+                >
+                  <LogOut />
+                  Sign out
+                </button>
+              </div>
             ) : m.kind === "Notifications" ? (
               alertPanel
             ) : (
@@ -793,6 +938,13 @@ function App() {
                       .map((field) => {
                         let k = field.replace("?", ""),
                           options = {
+                            appointment: [
+                              ...patientVisits(m.patient).map((v) => [
+                                v.id,
+                                visitLabel(v),
+                              ]),
+                              ["walk-in", "No appointment / walk-in"],
+                            ],
                             patient: pat.map((r) => [
                               r.id,
                               r.name + " #" + r.id,
@@ -823,7 +975,24 @@ function App() {
                             {options ? (
                               <select
                                 name={k}
-                                defaultValue={k === "patient" ? m.patient : ""}
+                                key={k === "appointment" ? m.patient : k}
+                                onChange={
+                                  k === "patient" && m.kind === "Consultations"
+                                    ? (e) =>
+                                        modal({
+                                          ...m,
+                                          patient: e.target.value,
+                                          appointment: null,
+                                        })
+                                    : undefined
+                                }
+                                defaultValue={
+                                  k === "patient"
+                                    ? m.patient || ""
+                                    : k === "appointment"
+                                      ? m.appointment || ""
+                                      : ""
+                                }
                                 required
                               >
                                 <option value="">Select…</option>
@@ -890,9 +1059,55 @@ function App() {
                 ) : (
                   <>
                     {next(m.r)}
+                    {m.kind === "Appointments" && can("Consultations") && (
+                      <>
+                        {list("Consultations")
+                          .filter(
+                            (c) =>
+                              c.appointment === m.r.id &&
+                              c.patient === m.r.patient,
+                          )
+                          .map((c) => (
+                            <p key={c.id}>Diagnosis · {c.diagnosis}</p>
+                          ))}
+                        <button
+                          className="link"
+                          onClick={() =>
+                            open(
+                              "Consultations",
+                              null,
+                              fields.Consultations,
+                              m.r.patient,
+                              m.r.id,
+                            )
+                          }
+                        >
+                          New consultation
+                        </button>
+                      </>
+                    )}
+                    {m.kind === "Consultations" && can("Consultations") && (
+                      <button
+                        className="link"
+                        onClick={() =>
+                          open(
+                            "Consultations",
+                            m.r,
+                            "appointment",
+                            m.r.patient,
+                            m.r.appointment,
+                          )
+                        }
+                      >
+                        {m.r.appointment
+                          ? "Change appointment"
+                          : "Link appointment"}
+                      </button>
+                    )}
                     {m.kind === "Patients" && (
                       <>
-                        <h3>Patient history</h3>
+                        {ok("Appointments") && history(m.r.id)}
+                        <h3 className="screenOnly">Patient history</h3>
                         <div className="actions">
                           {[
                             "Appointments",
@@ -915,7 +1130,10 @@ function App() {
                             ))}
                         </div>
                         {rows
-                          .filter((r) => r.patient === m.r.id)
+                          .filter(
+                            (r) =>
+                              r.patient === m.r.id && r.kind !== "Appointments",
+                          )
                           .sort((a, b) => b.date.localeCompare(a.date))
                           .map((r) => (
                             <button

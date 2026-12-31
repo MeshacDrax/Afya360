@@ -34,3 +34,11 @@ PostgreSQL persists records and hashed session identifiers. Writes and current r
 For integration testing only, point AFYA_TEST_URL at a fresh disposable PostgreSQL database and run npm test. This writes fixtures and tests session and record survival after a process restart. Without AFYA_TEST_URL the suite uses in-memory SQLite.
 
 Pushes to main on MeshacDrax/Afya360 trigger a Vercel production build. Check the Vercel status on the GitHub commit and compare the deployed SHA to main. Verify GET /api returns {"demo":false} before signing in. Keep production credentials out of Git and preview environments.
+
+## Password changes and visit records
+
+In a private installation, administrators can open Account from their initials, choose Change password and enter their current password and a different one of 12–128 characters twice. Other sessions for that account end immediately. The original credentials file and bootstrap variable do not update. Save your new password in a password manager.
+
+For a booked visit, open the appointment and choose New consultation. Check the date, time, clinician and appointment number before saving. From the patient or consultation screen select the specific visit, or choose No appointment / walk-in. To associate older notes, open the consultation and choose Link appointment. Change appointment corrects an existing link.
+
+Open Patients, select a patient and choose Print record. Staff with consultation access see diagnoses grouped under each appointment and a separate list of unlinked consultations by recording date. No diagnosis is inferred from matching dates.

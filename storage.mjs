@@ -85,6 +85,10 @@ export async function transact(token, write, operation) {
         [id, kind, JSON.stringify(data)],
       );
     }
+    if (store.revoke)
+      await query("DELETE FROM afya_sessions WHERE staff_id=$1", [
+        store.revoke,
+      ]);
     if (store.logout || store.login) {
       await query("DELETE FROM afya_sessions WHERE digest=$1 OR expires<=$2", [
         digest(token || ""),
