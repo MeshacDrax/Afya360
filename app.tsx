@@ -1,3 +1,4 @@
+import { ActivityLog } from "./Activity";
 import {
   modules,
   defaults,
@@ -603,7 +604,28 @@ function App() {
       .join(" ")
       .toLowerCase()
       .includes(s.toLowerCase());
-  const details = (r) => open(r.kind, r, null);
+  async function track(action, kind, id?) {
+    try {
+      const result = await fetch("/api", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, kind, id }),
+      });
+      if (!(await result.json()).logged) throw Error();
+      return true;
+    } catch {
+      msg("Could not record access. Refresh and check your session.");
+      setTimeout(() => msg(""), 4500);
+      return false;
+    }
+  }
+  const details = async (r) => {
+    if (await track("view", r.kind, r.id)) open(r.kind, r, null);
+  };
+  const requestPrint = async (kind, id?) => {
+    if (await track("print", kind, id)) window.print();
+  };
+
   function next(r) {
     let k = r.kind,
       a = {
@@ -813,7 +835,7 @@ function App() {
                   onClick={() => go(k)}
                 >
                   <I />
-                  {k}
+                  {k === "Audit" ? "Staff activity" : k}
                 </button>
               </React.Fragment>
             ),
@@ -896,7 +918,13 @@ function App() {
         <div className="content">
           <header>
             <div>
-              <h1>{p === "Dashboard" ? "Hospital overview" : p}</h1>
+              <h1>
+                {p === "Dashboard"
+                  ? "Hospital overview"
+                  : p === "Audit"
+                    ? "Staff activity"
+                    : p}
+              </h1>
               <sub>
                 {new Date(today).toLocaleDateString("en-GB", {
                   weekday: "long",
@@ -1065,6 +1093,11 @@ function App() {
                 </article>
               )}
             </>
+          ) : p === "Audit" && admin ? (
+            <ActivityLog
+              initial={filter}
+              printLog={() => requestPrint("Audit")}
+            />
           ) : p === "Settings" ? (
             <article>
               <h3>{facility.name}</h3>
@@ -1083,7 +1116,7 @@ function App() {
                   value={filter}
                   onChange={(e) => set(e.target.value)}
                 />
-                <button className="plain" onClick={() => window.print()}>
+                <button className="plain" onClick={() => requestPrint(p)}>
                   <Printer />
                   Print
                 </button>
@@ -1356,6 +1389,14 @@ function App() {
                 ) : (
                   <>
                     {next(m.r)}
+                    {m.kind === "Staff" && admin && (
+                      <button
+                        className="link"
+                        onClick={() => go("Audit", String(m.r.id))}
+                      >
+                        View activity log
+                      </button>
+                    )}
                     {m.kind === "Staff" &&
                       admin &&
                       m.r.role !== "Administrator" && (
@@ -1466,7 +1507,10 @@ function App() {
                           ))}
                       </>
                     )}
-                    <button className="plain" onClick={() => window.print()}>
+                    <button
+                      className="plain"
+                      onClick={() => requestPrint(m.kind, m.r.id)}
+                    >
                       <Printer />
                       Print record
                     </button>

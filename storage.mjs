@@ -55,7 +55,12 @@ export async function transact(token, write, operation) {
       dirty.set(r.id, r);
       return r.id;
     };
+    const now = Date.now();
     const store = {
+      expired: await query(
+        "DELETE FROM afya_sessions WHERE expires<=$1 RETURNING staff_id, expires",
+        [now],
+      ),
       all: () => records,
       add(kind, data) {
         let r = { ...data, kind, id: (records[0]?.id || 0) + 1 };
@@ -69,7 +74,7 @@ export async function transact(token, write, operation) {
         ? (
             await query(
               "SELECT staff_id AS id FROM afya_sessions WHERE digest=$1 AND expires>$2",
-              [digest(token), Date.now()],
+              [digest(token), now],
             )
           )[0]
         : null,
@@ -79,20 +84,23 @@ export async function transact(token, write, operation) {
       await query("ROLLBACK");
       return result;
     }
+    if (store.revoke) {
+      // Password changes rotate the current session without signing it out.
+      const ended = await query(
+        "DELETE FROM afya_sessions WHERE staff_id=$1 AND digest<>$2 RETURNING staff_id",
+        [store.revoke, store.login ? digest(token) : ""],
+      );
+      if (ended.length) store.onRevoke(ended.length);
+    }
     for (const { id, kind, ...data } of dirty.values()) {
       await query(
         "INSERT INTO records(id,kind,data) VALUES($1,$2,$3) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
         [id, kind, JSON.stringify(data)],
       );
     }
-    if (store.revoke)
-      await query("DELETE FROM afya_sessions WHERE staff_id=$1", [
-        store.revoke,
-      ]);
     if (store.logout || store.login) {
-      await query("DELETE FROM afya_sessions WHERE digest=$1 OR expires<=$2", [
+      await query("DELETE FROM afya_sessions WHERE digest=$1", [
         digest(token || ""),
-        Date.now(),
       ]);
       if (store.login)
         await query(

@@ -138,14 +138,37 @@ function handle(req, store, token) {
       (r) =>
         r.kind === "Staff" && r.active !== false && r.id === store.session?.id,
     );
+  function log(actor, event, service, instant = Date.now()) {
+    if (!actor) return;
+    const time = new Date(instant).toISOString();
+    add("Audit", {
+      staffId: actor.id,
+      name: actor.name,
+      role: actor.role,
+      event,
+      service,
+      time,
+      date: new Date(instant + 10800000).toISOString().slice(0, 10),
+    });
+  }
+  for (const ended of store.expired) {
+    log(
+      rows.find((r) => r.kind === "Staff" && r.id === ended.staff_id),
+      "Session expired",
+      "Eight-hour session limit",
+      Number(ended.expires),
+    );
+  }
   const fail = (message) => ({ error: message });
   if (req.method === "POST") {
     if (!req.is("application/json")) return fail("JSON required");
     if (b.action === "logout") {
+      log(user, "Signed out", "Manual sign-out");
       store.logout = true;
       return { demo };
     }
     if (b.action === "login") {
+      const previous = user;
       user = rows.find((r) => r.kind === "Staff" && r.name === b.name);
       if (
         !user ||
@@ -157,6 +180,14 @@ function handle(req, store, token) {
         )
       )
         return fail("Invalid credentials");
+      log(previous, "Session replaced", "New sign-in in the same browser");
+      log(
+        user,
+        "Signed in",
+        user.mustChange
+          ? "Temporary password · restricted access"
+          : "Staff sign-in",
+      );
       token = randomUUID();
       store.login = { token, id: user.id };
     }
@@ -181,6 +212,31 @@ function handle(req, store, token) {
   const admin = user.role === "Administrator",
     grants = permissions(user),
     allowed = (k) => admin || grants.includes(k) || k === "Facility";
+  if (req.method === "GET" && req.query.activity === "1") {
+    if (!admin) return fail("Administrator access required");
+    return {
+      activity: rows.filter((r) => r.kind === "Audit"),
+      staff: rows
+        .filter((r) => r.kind === "Staff")
+        .map(({ name, id }) => ({ name, id })),
+    };
+  }
+  if (req.method === "POST" && ["view", "print"].includes(b.action)) {
+    const record = rows.find((r) => r.id === b.id && r.kind === b.kind);
+    if (
+      !allowed(b.kind) ||
+      (!Object.hasOwn(modules, b.kind) &&
+        !["Staff", "Facility", "Audit"].includes(b.kind)) ||
+      (!record && (b.action === "view" || b.id !== undefined))
+    )
+      return fail("Access denied");
+    log(
+      user,
+      b.action === "view" ? "Opened record" : "Requested print",
+      b.kind + (record ? " #" + record.id : " list"),
+    );
+    return { logged: true };
+  }
   if (req.method === "POST" && b.action !== "login") {
     let { kind, id, data: d = {} } = b,
       r = rows.find((x) => x.id === id),
@@ -466,30 +522,61 @@ function handle(req, store, token) {
         }
         id = add(kind, d);
       }
-      add("Audit", {
-        name: user.name,
-        service:
-          kind === "Staff" && b.operation
-            ? b.operation + " · Staff #" + id
-            : kind === "Staff"
-              ? "Staff #" +
-                id +
-                " · " +
-                d.role +
-                " · " +
-                permissions(all().find((x) => x.id === id)).join(", ")
-              : kind === "Password"
-                ? "Changed own password"
-                : kind +
-                  " #" +
-                  (id || all()[0].id) +
-                  (clinicalKinds.includes(kind) &&
-                  Object.hasOwn(d, "appointment")
-                    ? " · Appointment " + (d.appointment || "unlinked")
-                    : ""),
-        time: new Date().toISOString(),
-      });
-
+      const created = {
+        Patients: "Registered patient",
+        Appointments: "Booked appointment",
+        Triage: "Recorded vitals",
+        Consultations: "Recorded consultation",
+        Laboratory: "Ordered laboratory test",
+        Pharmacy: "Prescribed medicine",
+        Inventory: "Added stock batch",
+        Admissions: "Admitted patient",
+        Billing: "Created invoice",
+        Staff: "Created staff account",
+      };
+      const changed = {
+        Appointments: "Updated appointment",
+        Laboratory: "Entered laboratory result",
+        Pharmacy: "Dispensed medicine and billed patient",
+        Inventory: "Restocked batch",
+        Admissions: "Discharged patient",
+        Billing: "Recorded payment",
+        Facility: "Updated facility",
+        Staff: "Changed role or permissions",
+      };
+      const event =
+        kind === "Password"
+          ? "Changed own password"
+          : kind === "Profile"
+            ? "Edited own profile"
+            : linking
+              ? "Updated appointment link"
+              : kind === "Staff" && b.operation
+                ? b.operation
+                : r
+                  ? changed[kind]
+                  : created[kind];
+      const target = all().find((x) => x.id === id);
+      let service =
+        (kind === "Profile" || kind === "Password" ? "Staff" : kind) +
+        " #" +
+        id;
+      if (kind === "Staff" && !b.operation)
+        service += " · " + target.role + " · " + permissions(target).join(", ");
+      if (kind === "Staff" && b.operation)
+        service = b.operation + " · Staff #" + id;
+      if (kind === "Appointments") service += " · " + target.status;
+      if (clinicalKinds.includes(kind))
+        service += target.appointment
+          ? " · Appointment #" + target.appointment
+          : " · Unlinked";
+      log(user, event, service);
+      store.onRevoke = (count) =>
+        log(
+          target,
+          "Forced sign-out",
+          event + " · " + count + " session(s) · by staff #" + user.id,
+        );
       rows = all();
     } catch (e) {
       return fail(e.message || "Invalid operation");

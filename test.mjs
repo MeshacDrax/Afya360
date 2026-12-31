@@ -414,4 +414,50 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
   await signin(temp.replacement);
   await save("Password", { ...self, current: temp.replacement });
   assert((await current()).grants.includes("Triage.create"));
+
+  const activity = () =>
+    fetch("http://localhost:3901/api?activity=1", { headers: { cookie } });
+  assert.equal((await activity()).status, 400);
+  assert(!(await current()).rows.some((x) => x.kind === "Audit"));
+  await call({ action: "view", kind: "Patients", id: patient });
+  await call({ action: "print", kind: "Patients", id: patient });
+  await call({ action: "view", kind: "Staff", id: owner.id }, 400);
+  await call({ action: "logout" });
+  cookie = adminCookie;
+  const report = await (await activity()).json();
+  const history = report.activity.filter((a) => a.staffId === cashier.id);
+  for (const event of [
+    "Signed in",
+    "Signed out",
+    "Forced sign-out",
+    "Changed own password",
+    "Opened record",
+    "Requested print",
+    "Recorded payment",
+    "Edited own profile",
+  ]) {
+    assert(
+      history.some((x) => x.event === event),
+      event,
+    );
+  }
+  assert(history.every((x) => new Date(x.time).toISOString() === x.time));
+  assert(
+    history.some((x) => x.name === "Renamed") &&
+      history.some((x) => x.name === credentials.name),
+  );
+  assert(
+    !history.some(
+      (x) => x.event === "Opened record" && x.service.startsWith("Staff"),
+    ),
+  );
+  for (const secret of [
+    credentials.password,
+    self.replacement,
+    temp.replacement,
+    activeSid.slice(4),
+    "Restricted",
+    "test@example.org",
+  ])
+    assert(!JSON.stringify(report).includes(secret));
 });

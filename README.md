@@ -58,3 +58,9 @@ Open an appointment and choose Record vitals to preselect that visit. Alternativ
 Administrators can select a non-administrator in Staff and confirm Reset password, Deactivate account or Reactivate account. Share the temporary password privately. Resetting a password signs out all sessions and restricts access to password replacement and sign-out until a new password is set. Resetting a disabled account leaves it disabled. Reactivation retains its role and permissions. The Staff table shows current status. Administrative actions are recorded in Audit without password values.
 
 All staff can use Account → Change password with their current password. Use a unique password of 8–128 characters. Changing it keeps the current browser signed in with a new session and ends all other sessions.
+
+## Staff activity
+
+Administrators can open Staff activity or select Staff → a staff member → View activity log. Filter by staff ID, action, inclusive local dates or text. Refresh fetches current entries. Print includes all filtered pages. Times use East Africa Time (UTC+3). Historical entries without an account ID remain searchable across all staff.
+
+Successful sign-ins, manual sign-outs, session replacements, expiry and forced sign-outs are distinct events. Closing a browser does not report a sign-out. The next successful database transaction records an expired session at its scheduled expiry time. Forced sign-outs show how many sessions ended. Account changes, clinical and financial writes are logged server-side. Record opens and print requests are reported by the app. A print request does not prove a document was printed. The log does not track every page view or failed sign-in. It is not a tamper-proof compliance archive.
