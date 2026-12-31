@@ -23,7 +23,7 @@ Create with `{"kind":"Billing","data":{"patient":"3","service":"Consultation","a
 
 ## Boundaries
 
-Express and the selected database store JSON records in a single table initialized on startup. This design loads the dataset per request and is intended for a small single-process demo. No MySQL migrations, enterprise deployment, patient portal, external integrations, drug interaction engine, configurable permissions, module switches, procurement, specialty departments or full finance and HR suite. Reports and audit coverage are partial. Before any real use require clinical validation, security and privacy review, robust schema constraints, authorization review, session hardening, rate limiting, encryption, backups, comprehensive audit and Kenyan regulatory assessment.
+Express and the selected database store JSON records in a single table initialized on startup. This design loads the dataset per request and is intended for a small single-process demo. No MySQL migrations, enterprise deployment, patient portal, external integrations, drug interaction engine, module switches, procurement, specialty departments or full finance and HR suite. Reports and audit coverage are partial. Before any real use require clinical validation, security and privacy review, robust schema constraints, authorization review, session hardening, rate limiting, encryption, backups, comprehensive audit and Kenyan regulatory assessment.
 
 ## Vercel and Neon
 
@@ -44,3 +44,11 @@ For a booked visit, open the appointment and choose New consultation. Check the 
 Open Patients, select a patient and choose Print record. Staff with consultation access see diagnoses grouped under each appointment and a separate list of unlinked consultations by recording date. No diagnosis is inferred from matching dates.
 
 The appointment detail view also starts prescriptions and lab orders with the visit preselected. New prescriptions have a separate dosage field. Existing prescriptions and laboratory orders can be associated from their detail view by a doctor or administrator. The patient printout includes linked treatments, medicines, dosage, instructions and test results for authorized viewers. A pending test is shown as pending. Legacy instructions are retained without inferring dosage from stock quantity.
+
+## Staff access, profiles and triage
+
+In Staff, choose Add staff or select an existing staff row and choose Manage role and permissions. Select a role to load its defaults, then check the allowed views and actions. The settings apply to this individual. Required views are added automatically, and removing a view clears dependent actions. The administrator role is protected. Existing staff keep their role defaults until edited. Saving an access change revokes that employee's sessions. The API enforces permissions on each request. Previously viewed or printed information cannot be recalled.
+
+Select your initials and Edit profile to change your name, email, phone and department. Your name is your sign-in identifier. Changing it requires using the new name on subsequent sign-ins. Editing a profile cannot change a role.
+
+Open an appointment and choose Record vitals to preselect that visit. Alternatively choose the patient and appointment in Triage. Use Link appointment to associate an older reading. Staff with Triage and Appointments access can print the recorded blood pressure, temperature, pulse, weight and oxygen saturation alongside each visit. New readings include the recording time in East Africa Time. Unlinked readings remain separate.

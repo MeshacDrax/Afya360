@@ -1,3 +1,10 @@
+import {
+  modules,
+  defaults,
+  dependencies,
+  permissions,
+  clinicalKinds,
+} from "./access.mjs";
 import React, { useState as state } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -54,19 +61,22 @@ const icons = {
 const fields = {
   Patients: "name phone birth sex address? allergies conditions? insurance?",
   Appointments: "patient visit time doctor service",
-  Triage: "patient bp temperature pulse weight oxygen",
+  Triage: "patient appointment bp temperature pulse weight oxygen",
   Consultations: "patient appointment notes diagnosis treatment followup?",
   Laboratory: "patient appointment test",
   Admissions: "patient ward bed notes",
   Pharmacy: "patient appointment drug qty dosage instructions",
   Inventory: "name batch expiry qty minimum price",
   Billing: "patient service amount",
-  Staff: "name role password",
+  Staff: "name password access",
+  Profile: "name email? phone? department?",
   Facility: "name address? phone?",
 };
 const labels = {
   birth: "Date of birth",
-  bp: "Blood pressure",
+  bp: "Blood pressure (mmHg)",
+  pulse: "Pulse (bpm)",
+  recordedAt: "Recorded at",
   qty: "Quantity",
   minimum: "Low stock threshold",
   price: "Unit price (KES)",
@@ -91,6 +101,7 @@ const action = {
   Inventory: "Add batch",
   Billing: "Create invoice",
   Staff: "Add staff",
+  Profile: "Edit profile",
   Facility: "Edit facility",
 };
 const cap = (s) => s[0].toUpperCase() + s.slice(1),
@@ -111,12 +122,96 @@ async function api(body) {
     ),
     v = await r.json();
   if (v.error) throw Error(v.error);
-  if (body?.kind && !v.user)
-    throw Error("Session expired. Reload and select Explore demo.");
+  if (body?.kind && !v.user) {
+    data = v;
+    root.render(<App key={Date.now()} />);
+    throw Error("Session expired or permissions changed. Sign in again.");
+  }
   data = v;
   root.render(<App />);
 }
-const clinicalKinds = ["Consultations", "Pharmacy", "Laboratory"];
+function AccessEditor({ staff }) {
+  const [role, select] = state(staff?.role || "Receptionist");
+  const [keys, setKeys] = state(permissions(staff || { role }));
+  function preset(name) {
+    select(name);
+    setKeys(defaults[name].split(" "));
+  }
+  function toggle(key, checked) {
+    const selected = new Set(keys);
+    function add(k) {
+      selected.add(k);
+      dependencies(k).forEach(add);
+    }
+    if (checked) add(key);
+    else {
+      selected.delete(key);
+      for (let i = 0; i < keys.length; i++) {
+        for (const k of selected)
+          if (dependencies(k).some((d) => !selected.has(d))) selected.delete(k);
+      }
+    }
+    setKeys([...selected]);
+  }
+  return (
+    <>
+      <label>
+        Staff role
+        <select
+          name="role"
+          value={role}
+          onChange={(e) => preset(e.target.value)}
+        >
+          {Object.keys(defaults).map((v) => (
+            <option key={v}>{v}</option>
+          ))}
+        </select>
+      </label>
+      <input type="hidden" name="permissions" value={JSON.stringify(keys)} />
+      <div className="accessTitle">
+        <h3>Permissions</h3>
+        <button type="button" className="link" onClick={() => preset(role)}>
+          Reset to role defaults
+        </button>
+      </div>
+      <sub>
+        Changing the role resets permissions. Selecting an action adds required
+        views. Removing a view clears dependent actions.
+      </sub>
+      <div>
+        {Object.entries(modules).map(([k, actions]) => (
+          <div className="grant" key={k}>
+            {[
+              "View " + (k === "Patients" ? "patient names and IDs" : k),
+              ...actions,
+            ].map((label, i) => {
+              const code = k + ["", ".create", ".update"][i];
+              return (
+                <label key={code}>
+                  <input
+                    type="checkbox"
+                    checked={keys.includes(code)}
+                    onChange={(e) => toggle(code, e.target.checked)}
+                  />
+                  {label}
+                </label>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      {keys.includes("Pharmacy") && (
+        <sub>
+          Pharmacy access includes patient allergies and inventory. Dispensing
+          also posts a charge.
+        </sub>
+      )}
+      {staff && (
+        <sub>Saving will sign this staff member out on all devices.</sub>
+      )}
+    </>
+  );
+}
 function App() {
   let [p, page] = state("Dashboard"),
     [q, search] = state(""),
@@ -214,17 +309,8 @@ function App() {
         </form>
       </center>
     );
-  let role = user.role,
-    can = (k) =>
-      ok(k) &&
-      !(
-        {
-          Doctor: ["Inventory", "Patients", "Triage"],
-          Pharmacist: ["Patients", "Pharmacy"],
-          Cashier: ["Patients"],
-          Technician: ["Patients", "Laboratory"],
-        }[role] || []
-      ).includes(k);
+  const role = user.role,
+    can = (k) => admin || data.grants.includes(k + ".create");
   const pat = list("Patients"),
     apt = list("Appointments"),
     bills = list("Billing"),
@@ -281,7 +367,37 @@ function App() {
   function clinicalEntry(r) {
     return (
       <div className="clinicalEntry" key={r.id}>
-        {r.kind === "Consultations" ? (
+        {r.kind === "Triage" ? (
+          <>
+            {r.recordedAt && (
+              <sub>
+                Recorded{" "}
+                {new Date(r.recordedAt).toLocaleString("en-GB", {
+                  timeZone: "Africa/Nairobi",
+                  dateStyle: "medium",
+                  timeStyle: "medium",
+                })}{" "}
+                EAT
+              </sub>
+            )}
+            <div className="vitals">
+              {[
+                ["BP", r.bp, "mmHg"],
+                ["Temperature", r.temperature, "°C"],
+                ["Pulse", r.pulse, "bpm"],
+                ["Weight", r.weight, "kg"],
+                ["SpO₂", r.oxygen, "%"],
+              ].map(([key, value, unit]) => (
+                <span key={key}>
+                  <b>{key}</b>{" "}
+                  {value == null || value === ""
+                    ? "Not recorded"
+                    : value + (/^[0-9., /]+$/.test(value) ? " " + unit : "")}
+                </span>
+              ))}
+            </div>
+          </>
+        ) : r.kind === "Consultations" ? (
           <>
             <div>
               <b>Diagnosis</b> {r.diagnosis}
@@ -326,9 +442,11 @@ function App() {
         <div className="careGroup" key={kind}>
           {kind !== "Consultations" && (
             <h4>
-              {kind === "Pharmacy"
-                ? "Prescribed medicines"
-                : "Laboratory results"}
+              {kind === "Triage"
+                ? "Triage vital signs"
+                : kind === "Pharmacy"
+                  ? "Prescribed medicines"
+                  : "Laboratory results"}
             </h4>
           )}
           {items.length ? (
@@ -337,6 +455,7 @@ function App() {
             <sub>
               {
                 {
+                  Triage: "No vitals linked",
                   Consultations: "No diagnosis or treatment linked",
                   Pharmacy: "No prescriptions linked",
                   Laboratory: "No tests linked",
@@ -431,7 +550,7 @@ function App() {
     if (
       !a?.[0] ||
       ["Paid", "Completed", "Dispensed", "Discharged"].includes(r.status) ||
-      (role === "Doctor" && ["Inventory", "Laboratory", "Pharmacy"].includes(k))
+      (!admin && !data.grants.includes(k + ".update"))
     )
       return null;
     return (
@@ -454,7 +573,7 @@ function App() {
       Inventory: ["name", "batch", "expiry", "qty", "price"],
       Pharmacy: ["patient", "drug", "qty", "status"],
       Billing: ["patient", "service", "amount", "status"],
-      Staff: ["name", "role"],
+      Staff: ["name", "role", "department", "email", "phone"],
       Audit: ["name", "service", "time"],
     }[k] || [
       "patient",
@@ -462,6 +581,7 @@ function App() {
       ...fields[k].split(" ").slice(1, 3),
       ...(["Admissions", "Laboratory"].includes(k) ? ["status"] : []),
     ];
+    if (!ok("Appointments")) cols = cols.filter((c) => c !== "appointment");
     if (k === "Appointments" && p !== "Dashboard")
       cols = ["patient", "date", ...cols.slice(1)];
     return (
@@ -863,7 +983,11 @@ function App() {
               )}
               {!ok("Appointments") && (
                 <article>
-                  {table(list(allowed.at(-1)).slice(0, 10), allowed.at(-1))}
+                  {allowed.length ? (
+                    table(list(allowed.at(-1)).slice(0, 10), allowed.at(-1))
+                  ) : (
+                    <p>No modules assigned. Contact your administrator.</p>
+                  )}
                 </article>
               )}
             </>
@@ -910,7 +1034,9 @@ function App() {
                     : m.form == null
                       ? m.kind
                       : m.r
-                        ? m.kind + " · Confirm update"
+                        ? m.kind === "Staff"
+                          ? "Manage role and permissions"
+                          : m.kind + " · Confirm update"
                         : action[m.kind]}
               </h3>
               <button className="plain" onClick={() => modal(null)}>
@@ -957,6 +1083,7 @@ function App() {
               </form>
             ) : m.kind === "Account" ? (
               <div className="actions">
+                <button onClick={() => open("Profile")}>Edit profile</button>
                 {admin && !demo && (
                   <button onClick={() => open("Password", null, null)}>
                     Change password
@@ -982,6 +1109,7 @@ function App() {
                       .filter(
                         ([k]) =>
                           k !== "kind" &&
+                          k !== "permissions" &&
                           (k !== "appointment" || ok("Appointments")),
                       )
                       .map(([k, v]) => (
@@ -997,10 +1125,21 @@ function App() {
                 )}
                 {m.form != null ? (
                   <form onSubmit={submit}>
+                    {m.kind === "Profile" && (
+                      <>
+                        <strong>{role}</strong>
+                        <sub>
+                          Your full name is also your sign-in name. Use the
+                          updated name next time you sign in.
+                        </sub>
+                      </>
+                    )}
                     {m.form
                       .split(" ")
                       .filter(Boolean)
                       .map((field) => {
+                        if (field === "access")
+                          return <AccessEditor key="access" staff={m.r} />;
                         let k = field.replace("?", ""),
                           options = {
                             appointment: [
@@ -1075,11 +1214,13 @@ function App() {
                               <input
                                 name={k}
                                 defaultValue={
-                                  m.kind === "Facility"
-                                    ? m.r[k]
-                                    : k === "visit"
-                                      ? today
-                                      : ""
+                                  m.kind === "Profile"
+                                    ? user[k] || ""
+                                    : m.kind === "Facility"
+                                      ? m.r[k]
+                                      : k === "visit"
+                                        ? today
+                                        : ""
                                 }
                                 required={field === k}
                                 type={
@@ -1090,7 +1231,7 @@ function App() {
                                     "followup",
                                   ].includes(k)
                                     ? "date"
-                                    : ["time", "password"].includes(k)
+                                    : ["time", "password", "email"].includes(k)
                                       ? k
                                       : [
                                             "qty",
@@ -1114,6 +1255,11 @@ function App() {
                           </label>
                         );
                       })}
+                    {m.kind === "Profile" && (
+                      <sub>
+                        Only an administrator can change roles and permissions.
+                      </sub>
+                    )}
                     {m.kind === "Billing" && m.r && (
                       <p>
                         Record verified payment only. No funds or claims are
@@ -1125,13 +1271,22 @@ function App() {
                       {m.form === ""
                         ? "Confirm dispensing"
                         : m.r
-                          ? "Confirm"
+                          ? m.kind === "Staff"
+                            ? "Save access"
+                            : "Confirm"
                           : "Save"}
                     </button>
                   </form>
                 ) : (
                   <>
                     {next(m.r)}
+                    {m.kind === "Staff" &&
+                      admin &&
+                      m.r.role !== "Administrator" && (
+                        <button onClick={() => open("Staff", m.r, "access")}>
+                          Manage role and permissions
+                        </button>
+                      )}
                     {m.kind === "Appointments" && (
                       <div className="visit">
                         {visitCare(m.r)}

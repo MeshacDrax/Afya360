@@ -1,3 +1,10 @@
+import {
+  defaults,
+  valid,
+  permissions,
+  modules,
+  clinicalKinds,
+} from "./access.mjs";
 import express from "express";
 import { cloud, transact } from "./storage.mjs";
 import { randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
@@ -10,9 +17,15 @@ function handle(req, store, token) {
   const { all, update } = store;
   const add = (kind, d) => store.add(kind, { date: day(), ...d });
   const hash = (p, s) => scryptSync(p, s, 32).toString("hex");
-  const staff = (name, role, password) => {
+  const staff = (name, role, password, permissions) => {
     let salt = randomUUID();
-    add("Staff", { name, role, salt, hash: hash(password, salt) });
+    return add("Staff", {
+      name,
+      role,
+      permissions,
+      salt,
+      hash: hash(password, salt),
+    });
   };
 
   if (!all().length) {
@@ -118,23 +131,7 @@ function handle(req, store, token) {
       });
     }
   }
-  const roles = {
-    Doctor: [
-      "Patients",
-      "Appointments",
-      "Triage",
-      "Consultations",
-      "Laboratory",
-      "Pharmacy",
-      "Inventory",
-      "Admissions",
-    ],
-    Nurse: ["Patients", "Appointments", "Triage", "Admissions"],
-    Receptionist: ["Patients", "Appointments"],
-    Pharmacist: ["Patients", "Pharmacy", "Inventory"],
-    Cashier: ["Patients", "Billing"],
-    Technician: ["Patients", "Laboratory"],
-  };
+  const roles = defaults;
   let rows = all(),
     b = req.body || {},
     user = rows.find((r) => r.id === store.session?.id);
@@ -161,12 +158,17 @@ function handle(req, store, token) {
     }
   }
   if (!user) return { demo };
-  if (demo && process.env.VERCEL && ["Staff", "Facility"].includes(b.kind))
+  if (
+    demo &&
+    process.env.VERCEL &&
+    ["Staff", "Facility", "Profile"].includes(b.kind)
+  )
     return fail(
       "Account and facility changes are disabled on the public demo.",
     );
   const admin = user.role === "Administrator",
-    allowed = (k) => admin || roles[user.role].includes(k) || k === "Facility";
+    grants = permissions(user),
+    allowed = (k) => admin || grants.includes(k) || k === "Facility";
   if (req.method === "POST" && b.action !== "login") {
     let { kind, id, data: d = {} } = b,
       r = rows.find((x) => x.id === id),
@@ -178,7 +180,18 @@ function handle(req, store, token) {
     const pos = (n) => Number.isSafeInteger(+n) && +n > 0 && +n < 1e8;
 
     try {
-      check(allowed(kind) && (!id || r?.kind === kind));
+      check(typeof kind === "string" && (!id || r?.kind === kind));
+      const linking =
+        clinicalKinds.includes(kind) && id && Object.hasOwn(d, "appointment");
+      if (kind !== "Profile" && !admin) {
+        check(
+          Object.hasOwn(modules, kind) &&
+            grants.includes(kind) &&
+            grants.includes(kind + (id && !linking ? ".update" : ".create")),
+        );
+        if (id && kind === "Patients")
+          throw Error("Patient details are read-only");
+      }
       for (let key in d)
         check(
           typeof d[key] === "string" &&
@@ -200,7 +213,59 @@ function handle(req, store, token) {
           throw Error("Select an appointment for this patient.");
         return visit.id;
       };
-      if (kind === "Password") {
+      if (kind === "Profile") {
+        check(
+          !id &&
+            Object.keys(d).every((k) =>
+              ["name", "phone", "email", "department"].includes(k),
+            ),
+        );
+        const name = d.name?.trim();
+        if (
+          !name ||
+          name.length > 100 ||
+          rows.some(
+            (x) =>
+              x.kind === "Staff" &&
+              x.id !== user.id &&
+              x.name.toLowerCase() === name.toLowerCase(),
+          )
+        )
+          throw Error("Enter a unique staff name.");
+        check(!d.email || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email));
+        check(Object.values(d).every((v) => v.length <= 150));
+        update(user, { ...d, name });
+        id = user.id;
+      } else if (kind === "Staff") {
+        check(admin && Object.hasOwn(defaults, d.role));
+        const keys =
+          d.permissions === undefined
+            ? defaults[d.role].split(" ")
+            : JSON.parse(d.permissions);
+        check(valid(keys));
+        if (id) {
+          check(r.role !== "Administrator" && id !== user.id);
+          update(r, { role: d.role, permissions: keys });
+          store.revoke = id;
+        } else {
+          const name = d.name?.trim();
+          check(
+            name &&
+              name.length <= 100 &&
+              d.password?.trim().length >= 8 &&
+              d.password.length <= 128,
+          );
+          if (
+            rows.some(
+              (x) =>
+                x.kind === "Staff" &&
+                x.name.toLowerCase() === name.toLowerCase(),
+            )
+          )
+            throw Error("This sign-in name is already used.");
+          id = staff(name, d.role, d.password, keys);
+        }
+      } else if (kind === "Password") {
         check(admin && !demo && !id);
         if (
           !d.current ||
@@ -225,19 +290,13 @@ function handle(req, store, token) {
         store.login = { id: user.id, token: randomUUID() };
         id = user.id;
       } else if (id) {
-        if (
-          ["Consultations", "Pharmacy", "Laboratory"].includes(kind) &&
-          Object.hasOwn(d, "appointment")
-        ) {
-          check(admin || user.role === "Doctor");
+        if (linking) {
           const appointment = visitFor(r.patient);
           if ((r.appointment || null) !== (Number(d.previous) || null))
             throw Error("Appointment link changed. Reload and try again.");
           update(r, { appointment });
         } else if (kind === "Pharmacy") {
-          check(
-            (admin || user.role === "Pharmacist") && r.status === "Pending",
-          );
+          check(r.status === "Pending");
           let med = get(r.drug, "Inventory");
           if (med.qty < r.qty || med.expiry <= day())
             throw Error("Insufficient stock or expired batch");
@@ -250,7 +309,7 @@ function handle(req, store, token) {
             status: "Unpaid",
           });
         } else if (kind === "Inventory") {
-          check(pos(d.qty) && user.role !== "Doctor");
+          check(pos(d.qty));
           update(r, { qty: +r.qty + +d.qty });
         } else if (kind === "Billing") {
           check(
@@ -264,11 +323,7 @@ function handle(req, store, token) {
             paid: day(),
           });
         } else if (kind === "Laboratory") {
-          check(
-            (admin || user.role === "Technician") &&
-              d.result &&
-              r.status === "Pending",
-          );
+          check(d.result && r.status === "Pending");
           update(r, { status: "Completed", result: d.result });
         } else if (kind === "Admissions") {
           check(r.status === "Admitted" && d.summary);
@@ -285,16 +340,6 @@ function handle(req, store, token) {
           check(d.name);
           update(r, d);
         } else throw Error();
-      } else if (kind === "Staff") {
-        check(
-          d.name &&
-            roles[d.role] &&
-            Object.hasOwn(roles, d.role) &&
-            d.password?.trim().length >= 8 &&
-            d.password.length <= 128 &&
-            !rows.some((x) => x.name === d.name),
-        );
-        staff(d.name, d.role, d.password);
       } else {
         if (!["Patients", "Inventory"].includes(kind)) {
           d.patient = +d.patient;
@@ -302,17 +347,11 @@ function handle(req, store, token) {
         }
         switch (kind) {
           case "Patients":
-            check(
-              d.name?.trim() &&
-                d.phone &&
-                d.birth <= day() &&
-                ["Receptionist", "Administrator", "Nurse"].includes(user.role),
-            );
+            check(d.name?.trim() && d.phone && d.birth <= day());
             break;
           case "Inventory":
             check(
-              user.role !== "Doctor" &&
-                d.name &&
+              d.name &&
                 d.batch &&
                 d.expiry > day() &&
                 pos(d.qty) &&
@@ -324,12 +363,7 @@ function handle(req, store, token) {
           case "Pharmacy":
             d.appointment = d.appointment ? visitFor(d.patient) : null;
             if (d.dosage !== undefined) check(d.dosage.trim());
-            check(
-              (admin || user.role === "Doctor") &&
-                get(d.drug, "Inventory") &&
-                pos(d.qty) &&
-                d.instructions,
-            );
+            check(get(d.drug, "Inventory") && pos(d.qty) && d.instructions);
             d.qty = +d.qty;
             d.status = "Pending";
             break;
@@ -359,12 +393,14 @@ function handle(req, store, token) {
             d.appointment = d.appointment ? visitFor(d.patient) : null;
             break;
           case "Triage":
-            check(user.role !== "Doctor" && d.bp);
+            d.appointment = d.appointment ? visitFor(d.patient) : null;
+            d.recordedAt = new Date().toISOString();
+            check(d.bp);
             break;
           case "Laboratory":
             check(!Object.hasOwn(d, "result"));
             d.appointment = d.appointment ? visitFor(d.patient) : null;
-            check(user.role !== "Technician" && d.test);
+            check(d.test);
             d.status = "Pending";
             break;
           case "Admissions":
@@ -388,15 +424,21 @@ function handle(req, store, token) {
       add("Audit", {
         name: user.name,
         service:
-          kind === "Password"
-            ? "Changed own password"
-            : kind +
-              " #" +
-              (id || all()[0].id) +
-              (["Consultations", "Laboratory", "Pharmacy"].includes(kind) &&
-              Object.hasOwn(d, "appointment")
-                ? " · Appointment " + (d.appointment || "unlinked")
-                : ""),
+          kind === "Staff"
+            ? "Staff #" +
+              id +
+              " · " +
+              d.role +
+              " · " +
+              permissions(all().find((x) => x.id === id)).join(", ")
+            : kind === "Password"
+              ? "Changed own password"
+              : kind +
+                " #" +
+                (id || all()[0].id) +
+                (clinicalKinds.includes(kind) && Object.hasOwn(d, "appointment")
+                  ? " · Appointment " + (d.appointment || "unlinked")
+                  : ""),
         time: new Date().toISOString(),
       });
 
@@ -407,22 +449,29 @@ function handle(req, store, token) {
   }
   return {
     demo,
-    user: { name: user.name, role: user.role },
+    user: {
+      name: user.name,
+      role: user.role,
+      email: user.email,
+      phone: user.phone,
+      department: user.department,
+    },
+    grants,
     today: day(),
     roles: Object.keys(roles),
-    allowed: admin ? null : roles[user.role],
+    allowed: admin
+      ? null
+      : Object.keys(modules).filter((k) => grants.includes(k)),
     rows: rows
       .filter((r) => allowed(r.kind))
       .map(({ hash, salt, ...r }) =>
-        !admin &&
-        r.kind === "Patients" &&
-        !["Doctor", "Nurse"].includes(user.role)
+        !admin && r.kind === "Patients" && !grants.includes("Patients.update")
           ? {
               id: r.id,
               kind: r.kind,
               name: r.name,
               date: r.date,
-              allergies: user.role === "Pharmacist" ? r.allergies : undefined,
+              allergies: grants.includes("Pharmacy") ? r.allergies : undefined,
             }
           : r,
       ),

@@ -239,7 +239,29 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
     null,
     400,
   );
-  await save("Staff", { ...credentials, role: "Cashier" });
+  const staffRows = await save("Staff", { ...credentials, role: "Cashier" });
+  const cashier = staffRows.find((r) => r.name === credentials.name);
+  const adminCookie = cookie;
+  const triage = {
+    patient: String(patient),
+    bp: "110/70",
+    temperature: "37",
+    pulse: "80",
+    weight: "62",
+    oxygen: "98",
+    appointment: String(firstVisit),
+  };
+  await save("Triage", { ...triage, patient: String(second) }, null, 400);
+  const reading = (await save("Triage", triage))[1];
+  assert.equal(reading.appointment, firstVisit);
+  assert(reading.recordedAt);
+  const moved = await save(
+    "Triage",
+    { appointment: String(laterVisit), previous: String(firstVisit) },
+    reading.id,
+  );
+  assert.equal(moved.find((r) => r.id === reading.id).appointment, laterVisit);
+  cookie = ""; // Sign in from a separate browser session.
   rows = await call({ action: "login", ...credentials });
   assert(
     !rows.some((x) => x.kind === "Consultations" || x.kind === "Inventory"),
@@ -254,4 +276,77 @@ test("Patient journey, stock integrity and staff boundaries", async (t) => {
   rows = await save("Billing", { method: "Cash" }, invoice.id);
   assert.equal(rows.find((x) => x.id === invoice.id).status, "Paid");
   await save("Billing", { method: "Cash" }, invoice.id, 400);
+
+  await save("Profile", { name: "Bad", role: "Administrator" }, null, 400);
+  await save("Profile", { name: "Bad" }, cashier.id, 400);
+  await save("Profile", { name: "Grace Mwangi" }, null, 400);
+  await save("Staff", { role: "Doctor" }, cashier.id, 400);
+  await save(
+    "Facility",
+    { name: "Bad" },
+    staffRows.find((r) => r.kind === "Facility").id,
+    400,
+  );
+  await save("Triage", triage, null, 400);
+  await save("Profile", {
+    name: "Renamed",
+    phone: "555",
+    email: "test@example.org",
+    department: "Desk",
+  });
+  const current = async () =>
+    (await fetch("http://localhost:3901/api", { headers: { cookie } })).json();
+  assert.equal((await current()).user.department, "Desk");
+  const old = cookie;
+  cookie = adminCookie;
+  await save("Staff", { role: "Administrator" }, cashier.id, 400);
+  await save(
+    "Staff",
+    { role: "Nurse", permissions: '["Staff"]' },
+    cashier.id,
+    400,
+  );
+  await save(
+    "Staff",
+    { role: "Nurse", permissions: '["Triage.create"]' },
+    cashier.id,
+    400,
+  );
+  const keys = ["Patients", "Appointments", "Triage", "Billing"];
+  await save(
+    "Staff",
+    { role: "Nurse", permissions: JSON.stringify(keys) },
+    cashier.id,
+  );
+  cookie = old;
+  assert.equal((await current()).user, undefined);
+  rows = await call({
+    action: "login",
+    name: "Renamed",
+    password: credentials.password,
+  });
+  assert.equal((await current()).user.role, "Nurse");
+  assert(rows.some((x) => x.id === reading.id));
+  assert(!rows.some((x) => x.kind === "Consultations" || x.kind === "Staff"));
+  assert(!rows.find((x) => x.id === patient).phone);
+  await save("Triage", triage, null, 400);
+  await save(
+    "Billing",
+    { patient: String(patient), amount: "5", service: "Example" },
+    null,
+    400,
+  );
+  cookie = adminCookie;
+  await save(
+    "Staff",
+    { role: "Nurse", permissions: JSON.stringify([...keys, "Triage.create"]) },
+    cashier.id,
+  );
+  await call({
+    action: "login",
+    name: "Renamed",
+    password: credentials.password,
+  });
+  await save("Triage", triage);
+  await save("Appointments", {}, firstVisit, 400);
 });

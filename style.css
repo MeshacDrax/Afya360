@@ -732,3 +732,40 @@ nav strong[role="button"] {
     margin-top: 3px;
   }
 }
+.vitals,
+.accessTitle,
+.grant {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.vitals span {
+  display: inline-block;
+}
+.accessTitle {
+  align-items: center;
+  justify-content: space-between;
+}
+.grant {
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.grant label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.grant label:first-child {
+  width: 100%;
+  font-weight: 650;
+}
+.grant input {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+  margin: 0;
+}
+.grant label:not(:first-child) {
+  font-size: 12px;
+}
